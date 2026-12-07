@@ -27,9 +27,9 @@ describe("AI provider and learning translation experience", () => {
 
     expect(library).toContain('"译文完整"');
     expect(library).toContain("translatedCount");
-    expect(library).toContain(
-      "applyLearningTranslations(snapshotRef.current, resource.id, updates)",
-    );
+    expect(library).toContain("const current = snapshotRef.current");
+    expect(library).toContain("applyLearningTranslations(current, resource.id, updates)");
+    expect(library).toContain("if (next !== current) persist(next);");
     expect(practice).toContain("snapshot.settings.showTranslationsByDefault");
     expect(practice).toContain("reconcileLearningTranslations(snapshot, resource.id)");
     expect(practice).toContain('translationBusy ? "翻译中" : "生成译文"');

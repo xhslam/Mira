@@ -931,13 +931,18 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
       const updates = Object.freeze(
         missing.flatMap((item, index) => {
           const translation = translations[index];
-          return translation ? [Object.freeze({ sentenceId: item.id, translation })] : [];
+          return translation
+            ? [Object.freeze({ sentenceId: item.id, sourceText: item.text, translation })]
+            : [];
         }),
       );
-      const next = applyLearningTranslations(snapshotRef.current, resource.id, updates);
-      persist(next);
-      setShowTranslation(true);
-      setNotice(`已补齐 ${updates.length} 句译文；已有译文保持不变。`);
+      const current = snapshotRef.current;
+      const next = applyLearningTranslations(current, resource.id, updates);
+      if (next !== current) {
+        persist(next);
+        setShowTranslation(true);
+      }
+      setNotice(next === current ? "没有与当前字幕匹配的新译文。" : "已保存与当前字幕匹配的译文。");
     } catch (reason) {
       setNotice(reason instanceof Error ? reason.message : "译文生成失败，请检查 AI 引擎后重试。");
     } finally {

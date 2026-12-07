@@ -11,6 +11,13 @@ describe("learning navigation", () => {
     expect(isLearningMainSection(resolveLearningSurface("library"))).toBe(true);
   });
 
+  it.each(["studio", "chat", "courses", "generate"] as const)(
+    "keeps saved legacy section %s usable by opening the current home screen",
+    (section) => {
+      expect(resolveLearningSurface(section)).toBe("home");
+    },
+  );
+
   it("folds the legacy discovery destination into the material library", () => {
     expect(resolveLearningSurface("discover")).toBe("library");
     expect(resolveLearningSurface("library")).toBe("library");

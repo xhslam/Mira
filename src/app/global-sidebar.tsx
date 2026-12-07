@@ -26,9 +26,7 @@ import {
 import type { FileEntry } from "../workspace/workspace-adapter";
 import type { BrowserCommandResult } from "./browser-command";
 import {
-  isNoteFileEntry,
-  noteFilesInFolder,
-  noteFolderSummaries,
+  createSidebarNoteIndex,
   noteMoveTargetPath,
   noteParentFolder,
 } from "./note-file-management";
@@ -67,10 +65,12 @@ export function GlobalSidebar({
 }: GlobalSidebarProps) {
   const theme = useTheme();
   const styles = createStyles(theme);
-  const noteEntries = useMemo(() => entries.filter(isNoteFileEntry), [entries]);
-  const folders = useMemo(() => noteFolderSummaries(entries), [entries]);
-  const [expandedFolders, setExpandedFolders] = useState<readonly string[]>(() =>
-    folders.map((folder) => folder.path),
+  const { noteCount, folders, filesInFolder } = useMemo(
+    () => createSidebarNoteIndex(entries),
+    [entries],
+  );
+  const [expandedFolders, setExpandedFolders] = useState<ReadonlySet<string>>(
+    () => new Set(folders.map((folder) => folder.path)),
   );
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [folderValue, setFolderValue] = useState("");
@@ -83,11 +83,12 @@ export function GlobalSidebar({
   const dropZones = useRef<readonly Readonly<{ path: string; top: number; bottom: number }>[]>([]);
 
   function toggleFolder(path: string): void {
-    setExpandedFolders((current) =>
-      current.includes(path)
-        ? current.filter((item) => item !== path)
-        : Object.freeze([...current, path]),
-    );
+    setExpandedFolders((current) => {
+      const next = new Set(current);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
   }
 
   async function createFolder(): Promise<void> {
@@ -107,9 +108,7 @@ export function GlobalSidebar({
       Keyboard.dismiss();
       setCreatingFolder(false);
       setFolderValue("");
-      setExpandedFolders((current) =>
-        current.includes(value) ? current : Object.freeze([...current, value]),
-      );
+      setExpandedFolders((current) => (current.has(value) ? current : new Set(current).add(value)));
     } catch {
       setOrganizeError("文件夹没有创建成功。");
     } finally {
@@ -192,7 +191,7 @@ export function GlobalSidebar({
             <View ref={rootDropRef} style={dragTarget === "" ? styles.dropTargetActive : undefined}>
               <SidebarRow
                 active={activeFolder === null}
-                count={noteEntries.length}
+                count={noteCount}
                 icon={FileText}
                 label={draggingPath ? "移动到根目录" : "全部笔记"}
                 onPress={() => onOpenNotes(null)}
@@ -274,8 +273,7 @@ export function GlobalSidebar({
           ) : null}
           {folders.length > 0 ? (
             folders.map((folder) => {
-              const expanded = expandedFolders.includes(folder.path);
-              const notes = noteFilesInFolder(entries, folder.path);
+              const expanded = expandedFolders.has(folder.path);
               return (
                 <View key={folder.path}>
                   <View
@@ -320,7 +318,7 @@ export function GlobalSidebar({
                     </Pressable>
                   </View>
                   {expanded
-                    ? notes.map((entry) => (
+                    ? filesInFolder(folder.path).map((entry) => (
                         <DraggableNoteRow
                           disabled={!canMoveFiles || organizeBusy}
                           dragging={draggingPath === entry.path}

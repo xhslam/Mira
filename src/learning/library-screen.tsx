@@ -438,12 +438,16 @@ export function LibraryScreen({ services, snapshot, onChange, onOpenPractice, th
         ]),
       });
       const translations = parseTranslations(raw, missing.length);
-      const updates = missing.flatMap(({ id }, index) => {
+      const updates = missing.flatMap(({ id, text }, index) => {
         const translation = translations[index];
-        return translation ? [{ sentenceId: id, translation }] : [];
+        return translation ? [{ sentenceId: id, sourceText: text, translation }] : [];
       });
-      persist(applyLearningTranslations(snapshotRef.current, resource.id, updates));
-      setMessage(`已完成 ${updates.length} 句 AI 字幕翻译。`);
+      const current = snapshotRef.current;
+      const next = applyLearningTranslations(current, resource.id, updates);
+      if (next !== current) persist(next);
+      setMessage(
+        next === current ? "没有与当前字幕匹配的新译文。" : "已保存与当前字幕匹配的译文。",
+      );
     } catch (reason) {
       setMessage(
         reason instanceof Error ? reason.message : "字幕翻译暂时失败。请先确认 AI 服务已配置。 ",
