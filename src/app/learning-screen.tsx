@@ -22,6 +22,7 @@ import {
 import type { AppServices } from "./app-services";
 import { useTheme, type Theme } from "./theme";
 import { EnglishCoachScreen } from "./english-coach-screen";
+import { SpeakingPracticeScreen } from "./speaking-practice-screen";
 import { MiraSheet } from "./mira-controls";
 import { createExpoLearningStore } from "../learning/expo-learning-store";
 import { seedLearningSnapshot } from "../learning/learning-seed";
@@ -64,6 +65,7 @@ export function LearningScreen({
   const [showImportSheet, setShowImportSheet] = useState(false);
   const [showResourceSearch, setShowResourceSearch] = useState(false);
   const [lastMainSection, setLastMainSection] = useState<LearningMainSection>("home");
+  const [legacyCoach, setLegacyCoach] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -205,6 +207,16 @@ export function LearningScreen({
     void update(openLearningResource(snapshotForOpen, resource.id));
   }
   if (section === "english-coach") {
+    if (!legacyCoach) {
+      return (
+        <SpeakingPracticeScreen
+          services={services}
+          settings={activeSnapshot.settings}
+          onClose={() => navigate(lastMainSection)}
+          onLegacy={() => setLegacyCoach(true)}
+        />
+      );
+    }
     return withBottomNavigation(
       <EnglishCoachScreen
         services={services}
@@ -214,16 +226,15 @@ export function LearningScreen({
           setSnapshot(next);
         }}
         onClose={async () => {
-          // Read the successfully paused latest draft rather than the render-time snapshot.
+          // Read the successfully paused latest draft before returning to speaking practice.
           const latest = await store.load();
-          const next = Object.freeze({
-            ...latest,
-            ui: Object.freeze({ ...latest.ui, section: lastMainSection }),
-          });
-          await store.save(next);
-          setSnapshot(next);
+          setSnapshot(latest);
+          setLegacyCoach(false);
         }}
-        onOpenPractice={() => setLastMainSection("home")}
+        onOpenPractice={() => {
+          setLegacyCoach(false);
+          setLastMainSection("home");
+        }}
       />,
     );
   }

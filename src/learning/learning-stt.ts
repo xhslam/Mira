@@ -32,6 +32,7 @@ export async function transcribeOpenAiCompatibleMedia(
     mediaUri: string;
     language?: string;
     apiKey?: string;
+    signal?: AbortSignal;
   }>,
 ): Promise<readonly TranscribedCue[]> {
   const apiKey = options.apiKey ?? (await SecureStore.getItemAsync(STT_SECRET_KEY));
@@ -47,6 +48,7 @@ export async function transcribeOpenAiCompatibleMedia(
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}` },
     body: form,
+    ...(options.signal ? { signal: options.signal } : {}),
   });
   if (!response.ok) {
     const body = await response.text().catch(() => "");
