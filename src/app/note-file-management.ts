@@ -36,32 +36,55 @@ export function noteFilesInFolder(
   );
 }
 
-export function noteFolderSummaries(entries: readonly FileEntry[]): readonly NoteFolderSummary[] {
-  const folderPaths = new Set<string>();
-  const notes = entries.filter(isNoteFileEntry);
-
+function summarizeFolders(
+  entries: readonly FileEntry[],
+  notes: readonly FileEntry[],
+): readonly NoteFolderSummary[] {
+  const counts = new Map<string, number>();
   for (const entry of entries) {
-    if (entry.kind === "directory") folderPaths.add(entry.path);
+    if (entry.kind === "directory") counts.set(entry.path, 0);
   }
-  for (const note of notes) {
-    const parts = note.path.split("/").slice(0, -1);
-    for (let index = 1; index <= parts.length; index += 1) {
-      folderPaths.add(parts.slice(0, index).join("/"));
+  // Count each note for its exact slash-delimited ancestors, never a string-prefix neighbour.
+  for (const { path } of notes) {
+    for (let end = path.indexOf("/"); end >= 0; end = path.indexOf("/", end + 1)) {
+      const ancestor = path.slice(0, end);
+      counts.set(ancestor, (counts.get(ancestor) ?? 0) + 1);
     }
   }
 
   return Object.freeze(
-    [...folderPaths]
-      .sort((left, right) => left.localeCompare(right))
-      .map((path) =>
-        Object.freeze({
-          path,
-          name: path.split("/").at(-1) ?? path,
-          depth: Math.max(0, path.split("/").length - 1),
-          count: notes.filter((entry) => entry.path.startsWith(`${path}/`)).length,
-        }),
-      ),
+    [...counts]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([path, count]) => {
+        const parts = path.split("/");
+        return Object.freeze({ path, name: parts.at(-1) ?? path, depth: parts.length - 1, count });
+      }),
   );
+}
+
+export function noteFolderSummaries(entries: readonly FileEntry[]): readonly NoteFolderSummary[] {
+  return summarizeFolders(entries, entries.filter(isNoteFileEntry));
+}
+
+const NO_FILES: readonly FileEntry[] = Object.freeze([]);
+
+export function createSidebarNoteIndex(entries: readonly FileEntry[]) {
+  const notes = entries.filter(isNoteFileEntry);
+  const direct = new Map<string | null, FileEntry[]>();
+  for (const entry of notes) {
+    const parent = noteParentFolder(entry.path);
+    const bucket = direct.get(parent);
+    if (bucket) bucket.push(entry);
+    else direct.set(parent, [entry]);
+  }
+  for (const bucket of direct.values()) {
+    Object.freeze(bucket.sort((left, right) => left.name.localeCompare(right.name)));
+  }
+  return Object.freeze({
+    noteCount: notes.length,
+    folders: summarizeFolders(entries, notes),
+    filesInFolder: (folder: string | null): readonly FileEntry[] => direct.get(folder) ?? NO_FILES,
+  });
 }
 
 export function noteMoveTargetPath(path: string, folder: string | null): NoteMoveTarget {

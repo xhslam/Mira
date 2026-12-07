@@ -8,6 +8,7 @@ import { decideFileOpen } from "../../../src/app/file-open-policy";
 import { buildFileBrowserModel } from "../../../src/app/file-browser-model";
 import { nextEditorMode } from "../../../src/app/editor-mode-cycle";
 import {
+  addBlankWorkspaceDocument,
   applyWorkspaceSnapshot,
   createWorkspaceState,
   setWorkspaceMode,
@@ -91,6 +92,34 @@ describe("legacy drawings after canvas retirement", () => {
     },
   );
 
+  it.each(originals)(
+    "creates a blank Markdown note beside %s without rewriting it",
+    (name, original) => {
+      const parsed = parseWorkspacePath(name);
+      if (!parsed.ok) throw new Error("Invalid fixture path");
+      const state = createWorkspaceState({
+        documents: [
+          { documentId, path: parsed.value, markdown: original, contentHash: "original" },
+        ],
+        recoveryDrafts: [],
+        sessionId,
+        blankDocumentId: documentId,
+      });
+      const added = addBlankWorkspaceDocument(
+        state,
+        "123e4567-e89b-42d3-a456-426614174002" as DocumentId,
+        ["Untitled.md"],
+      );
+      expect(added.activeDocument).toMatchObject({
+        path: "Untitled 2.md",
+        markdown: "",
+        formatId: "markdown",
+      });
+      expect(added.documents[0]).toBe(state.activeDocument);
+      expect(added.documents[0]?.markdown).toBe(original);
+    },
+  );
+
   it("does not load a canvas renderer, create canvas content, or offer editing opt-in", () => {
     expect(existsSync(resolve(root, "src/app/drawings-screen.tsx"))).toBe(false);
     expect(existsSync(resolve(root, "src/formats/excalidraw/excalidraw-editor.tsx"))).toBe(false);
@@ -98,7 +127,8 @@ describe("legacy drawings after canvas retirement", () => {
     expect(kernel).not.toContain("ExcalidrawEditor");
     expect(kernel).toContain('readOnly={props.readOnly || props.formatId === "legacy-drawing"}');
     expect(source("src/app/editor-workspace-screen.tsx")).toContain("{legacyDrawing ? null : (");
-    expect(source("src/app/use-entry-creation.ts")).not.toContain("contentForNewExcalidrawPath");
+    // The overview and editor tabs now create documents via this active controller.
+    expect(source("src/app/use-editor-workspace.ts")).not.toContain("contentForNewExcalidrawPath");
     const controller = source("src/app/use-editor-workspace.ts");
     // Both recovery writes and source saves fail closed; existing recovery
     // drafts remain untouched for explicit recovery outside the retired editor.
