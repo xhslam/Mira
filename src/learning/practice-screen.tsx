@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -82,7 +82,10 @@ import {
 } from "./domain/analysis/sentence-components";
 import { collectLearningResponse } from "./learning-ai";
 
+import type { LearningLeaveRef } from "./learning-tab-transition";
+
 type Props = Readonly<{
+  leaveGuardRef?: LearningLeaveRef;
   services: AppServices;
   snapshot: LearningSnapshot;
   onChange: (snapshot: LearningSnapshot) => void;
@@ -106,7 +109,7 @@ function hasPlayableVideoResource(resource: LearningResource | null): boolean {
       : false;
 }
 
-export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
+export function PracticeScreen({ services, snapshot, onChange, theme, leaveGuardRef }: Props) {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const snapshotRef = useRef(snapshot);
   useEffect(() => {
@@ -157,6 +160,13 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
   const [toolsExpanded, setToolsExpanded] = useState(false);
   const [immersive, setImmersive] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  useImperativeHandle(leaveGuardRef, () => () => {
+    if (echoBusyRef.current || echoRecordingRef.current || translationBusy) {
+      setNotice("请先结束跟读录音，或等当前处理完成后再离开。");
+      return false;
+    }
+    return true;
+  });
   const echoRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const echoRecorderState = useAudioRecorderState(echoRecorder, 250);
   const echoReplayPlayer = useAudioPlayer(null);

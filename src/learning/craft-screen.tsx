@@ -1,5 +1,5 @@
 import { useAndroidBack } from "../app/use-android-back";
-import { useMemo, useRef, useState } from "react";
+import { useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -36,6 +36,8 @@ import { splitLearningSentences } from "./enjoy-player-domain";
 import { collectLearningResponse } from "./learning-ai";
 import { transcribeOpenAiCompatibleMedia } from "./learning-stt";
 import { synthesizeOpenAiCompatibleSpeech } from "./learning-tts";
+import type { LearningLeaveRef } from "./learning-tab-transition";
+import { confirmDiscardLearningDraft } from "./learning-leave-prompt";
 import type { LearningResource, LearningSnapshot } from "./learning-types";
 
 type CraftMode = "basic" | "advanced";
@@ -50,9 +52,17 @@ type Props = Readonly<{
   theme: Theme;
   onChange: (snapshot: LearningSnapshot) => void;
   onClose: () => void;
+  leaveGuardRef?: LearningLeaveRef;
 }>;
 
-export function CraftScreen({ services, snapshot, theme, onChange, onClose }: Props) {
+export function CraftScreen({
+  services,
+  snapshot,
+  theme,
+  onChange,
+  onClose,
+  leaveGuardRef,
+}: Props) {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [mode, setMode] = useState<CraftMode>("basic");
   const [manualTitle, setManualTitle] = useState("");
@@ -75,29 +85,34 @@ export function CraftScreen({ services, snapshot, theme, onChange, onClose }: Pr
     idRef.current += 1;
     return `${prefix}-${Date.now()}-${idRef.current}`;
   }
-  function confirmClose() {
-    if (recorderState.isRecording) {
-      Alert.alert("正在录音", "请先停止或取消录音，再离开 Craft。");
-      return;
+  const recorderCommandPending = useRef(false);
+  useImperativeHandle(leaveGuardRef, () => () => {
+    if (
+      recorderCommandPending.current ||
+      recorder.isRecording ||
+      recorderState.isRecording ||
+      working
+    ) {
+      Alert.alert("操作进行中", "请先结束录音，或等当前处理完成后再离开。");
+      return false;
     }
     if (
       previewUri ||
+      recordingUri ||
       manualTitle.trim() ||
       manualText.trim() ||
       sourceText.trim() ||
       targetText.trim()
     ) {
-      Alert.alert("放弃未保存的内容？", "未保存的文稿、录音、改写结果和试听音频将被丢弃。", [
-        { text: "继续编辑", style: "cancel" },
-        { text: "放弃", style: "destructive", onPress: onClose },
-      ]);
-      return;
+      return confirmDiscardLearningDraft("未保存的文稿、录音、改写结果和试听音频将被丢弃。");
     }
-    onClose();
-  }
-  useAndroidBack(true, confirmClose);
+    return true;
+  });
+  useAndroidBack(true, onClose);
 
   async function toggleRecording() {
+    if (recorderCommandPending.current) return;
+    recorderCommandPending.current = true;
     setNotice(null);
     try {
       if (recorderState.isRecording) {
@@ -115,6 +130,8 @@ export function CraftScreen({ services, snapshot, theme, onChange, onClose }: Pr
       recorder.record();
     } catch (reason) {
       setNotice(reason instanceof Error ? reason.message : "录音暂时不可用。");
+    } finally {
+      recorderCommandPending.current = false;
     }
   }
   async function transcribeRecording(uri: string) {
@@ -288,7 +305,7 @@ export function CraftScreen({ services, snapshot, theme, onChange, onClose }: Pr
         <Pressable
           accessibilityLabel="返回学习首页"
           accessibilityRole="button"
-          onPress={confirmClose}
+          onPress={onClose}
           style={styles.roundIcon}
         >
           <ArrowLeft color={theme.colors.text} size={21} />

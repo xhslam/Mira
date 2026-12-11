@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useImperativeHandle, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Link2 } from "lucide-react-native";
 
@@ -9,17 +9,30 @@ import { fingerprintText, splitLearningSentences } from "./enjoy-player-domain";
 import type { LearningResource, LearningSnapshot } from "./learning-types";
 import { syncResourcePhrases } from "./resource-phrase-sync";
 
+import type { LearningLeaveRef } from "./learning-tab-transition";
+import { confirmDiscardLearningDraft } from "./learning-leave-prompt";
+
 type Props = Readonly<{
+  leaveGuardRef?: LearningLeaveRef;
   snapshot: LearningSnapshot;
   onChange: (next: LearningSnapshot) => void;
   theme: Theme;
 }>;
 
-export function UrlImportScreen({ snapshot, onChange, theme }: Props) {
+export function UrlImportScreen({ snapshot, onChange, theme, leaveGuardRef }: Props) {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [url, setUrl] = useState("");
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
+
+  const importing = useRef(false);
+  useImperativeHandle(leaveGuardRef, () => () => {
+    if (importing.current) {
+      setMessage("正在导入，请完成后再离开。");
+      return false;
+    }
+    return !url.trim() || confirmDiscardLearningDraft("刚填写的链接还没有导入，离开后不会保留。");
+  });
 
   function completeImport(resource: LearningResource) {
     const phraseSync = syncResourcePhrases(snapshot.vocabulary, resource, new Date().toISOString());
@@ -75,12 +88,14 @@ export function UrlImportScreen({ snapshot, onChange, theme }: Props) {
   }
 
   async function importUrl() {
+    if (importing.current) return;
     const sourceUrl = url.trim();
     if (!/^https?:\/\//iu.test(sourceUrl)) {
       setMessage("请输入完整的 http 或 https 链接。");
       return;
     }
 
+    importing.current = true;
     setWorking(true);
     setMessage("");
     try {
@@ -135,6 +150,7 @@ export function UrlImportScreen({ snapshot, onChange, theme }: Props) {
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : "无法导入这个链接。");
     } finally {
+      importing.current = false;
       setWorking(false);
     }
   }

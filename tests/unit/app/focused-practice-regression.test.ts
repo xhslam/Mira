@@ -37,9 +37,9 @@ describe("focused sentence practice", () => {
     expect(source).toContain(
       "revealHeaderOffset={recordingExpanded ? Math.max(0, focusHeight - 140) : 0}",
     );
-    expect(shell).toContain(
-      'snapshot?.ui.section !== "practice" ? renderBottomNavigation(actions) : null',
-    );
+    // Normal practice participates in the persistent Learning bar; only explicit focus is immersive.
+    expect(shell).toMatch(/withBottomNavigation\(\s*<View[\s\S]+?<PracticeScreen/u);
+    expect(shell).not.toContain('snapshot?.ui.section !== "practice" ? renderBottomNavigation');
   });
 
   it("makes follow-reading record-only and stops other audio before recording", () => {

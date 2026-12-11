@@ -16,9 +16,8 @@ describe("learning design implementation", () => {
 
     expect(learningScreen).not.toContain('accessibilityLabel="创建学习材料"');
     expect(learningScreen).toContain('accessibilityLabel="导入资料"');
-    expect(learningScreen).toContain("onOpenCraft={openCraft}");
-    expect(learningScreen).toContain('section: "craft"');
-    expect(learningScreen).toContain("section: lastMainSection");
+    expect(learningScreen).toContain('onOpenCraft={() => void openFooterSection("craft")}');
+    expect(learningScreen).toContain("onClose={() => void openFooterSection(lastMainSection)}");
     expect(homeScreen).toContain('accessibilityLabel="创建学习材料"');
     expect(homeScreen).toContain("onPress={chooseCraft}");
     expect(homeScreen).toContain("手动输入文稿，直接保存为学习资料");
@@ -61,9 +60,8 @@ describe("learning design implementation", () => {
     const libraryScreen = readSource("src/learning/library-screen.tsx");
     const urlImportScreen = readSource("src/learning/url-import-screen.tsx");
 
-    expect(learningScreen).toContain('section: "url-import"');
     expect(learningScreen).toContain("<UrlImportScreen");
-    expect(learningScreen).toContain("onOpenUrl={openUrlImport}");
+    expect(learningScreen).toContain('onOpenUrl={() => void openFooterSection("url-import")}');
     expect(homeScreen).toContain('accessibilityLabel="通过 URL 导入"');
     expect(homeScreen).toContain("onPress={chooseUrl}");
     expect(homeScreen).not.toContain('title: "导入文字"');

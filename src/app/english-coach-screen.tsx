@@ -1,5 +1,5 @@
 import { useAndroidBack } from "./use-android-back";
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -48,6 +48,8 @@ import {
   saveConfirmedEnglishLesson,
 } from "../learning/english-coach-storage";
 import type { LearningSnapshot } from "../learning/learning-types";
+import type { LearningLeaveRef } from "../learning/learning-tab-transition";
+import { confirmDiscardLearningDraft } from "../learning/learning-leave-prompt";
 import { createSerializedStateQueue } from "../learning/serialized-state-queue";
 
 type CoachProps = Readonly<{
@@ -55,7 +57,7 @@ type CoachProps = Readonly<{
   snapshot: LearningSnapshot;
   onSnapshotChange: (next: LearningSnapshot) => Promise<void>;
   onClose: () => Promise<void>;
-  pauseBeforeLeaveRef?: Ref<() => Promise<boolean>>;
+  pauseBeforeLeaveRef?: LearningLeaveRef;
   onOpenPractice: () => void;
 }>;
 
@@ -113,6 +115,7 @@ export function EnglishCoachScreen({
     sessionId: string;
     candidates: readonly EnglishLessonCandidate[];
   }> | null>(null);
+  const pendingWrites = useRef(0);
   const idSequenceRef = useRef(0);
   const snapshotQueueRef = useRef(createSerializedStateQueue(snapshot, onSnapshotChange));
   function nextEventId(prefix: string): string {
@@ -147,11 +150,14 @@ export function EnglishCoachScreen({
   async function commitSnapshot(
     transform: (current: LearningSnapshot) => LearningSnapshot,
   ): Promise<LearningSnapshot | null> {
+    pendingWrites.current += 1;
     try {
       return await snapshotQueueRef.current.enqueue(transform);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "课程草稿暂时无法保存，请重试。");
       return null;
+    } finally {
+      pendingWrites.current -= 1;
     }
   }
   async function updateSession(
@@ -164,7 +170,8 @@ export function EnglishCoachScreen({
   }
   async function pauseCurrentLesson(): Promise<boolean> {
     abortRef.current?.abort();
-    if (!activeEnglishLesson(snapshotQueueRef.current.current())) return true;
+    if (!pendingWrites.current && !activeEnglishLesson(snapshotQueueRef.current.current()))
+      return true;
     const paused = await updateSession((current) => {
       const pendingDraft = candidateOverridesRef.current;
       const withLatestDraft =
@@ -178,6 +185,20 @@ export function EnglishCoachScreen({
     return paused !== null;
   }
   async function confirmCanLeave(): Promise<boolean> {
+    // Candidate selections are persisted by the queue. Free text is local until submitted.
+    if (
+      (!session && scenario.trim()) ||
+      answer.trim() ||
+      candidateEnglish.trim() ||
+      candidateTranslation.trim()
+    ) {
+      if (
+        !(await confirmDiscardLearningDraft(
+          "当前还没有提交的输入将被丢弃，已保存的课程进度会保留。",
+        ))
+      )
+        return false;
+    }
     const paused = await pauseCurrentLesson();
     if (!paused) {
       setNotice("课程草稿尚未保存，请重试后再返回学习。");
@@ -187,8 +208,8 @@ export function EnglishCoachScreen({
   useImperativeHandle(pauseBeforeLeaveRef, () => confirmCanLeave);
 
   async function returnToLearning(): Promise<void> {
-    if (!(await confirmCanLeave())) return;
     try {
+      // The parent routes Android Back and every footer action through the same guard.
       await onClose();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "暂时无法返回学习，请重试。");
@@ -218,6 +239,7 @@ export function EnglishCoachScreen({
           Object.freeze({ role: "user" as const, content: `为这个场景生成课程：${trimmed}` }),
         ]),
       });
+      if (abort.signal.aborted) return;
       const parsed = parseEnglishLessonPlan(raw);
       const replayIds = assertAuthorizedReplayIds(parsed.selectedReplayExpressionIds, replay);
       const created = createEnglishLessonSession({
