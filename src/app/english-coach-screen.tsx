@@ -1,5 +1,5 @@
 import { useAndroidBack } from "./use-android-back";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -11,15 +11,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import {
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  CircleAlert,
-  Pause,
-  Play,
-  Sparkles,
-} from "lucide-react-native";
+import { Check, ChevronRight, CircleAlert, Pause, Play, Sparkles } from "lucide-react-native";
 import type { AppServices } from "./app-services";
 import { useTheme, type Theme } from "./theme";
 import { collectLearningResponse } from "../learning/learning-ai";
@@ -63,6 +55,7 @@ type CoachProps = Readonly<{
   snapshot: LearningSnapshot;
   onSnapshotChange: (next: LearningSnapshot) => Promise<void>;
   onClose: () => Promise<void>;
+  pauseBeforeLeaveRef?: Ref<() => Promise<boolean>>;
   onOpenPractice: () => void;
 }>;
 
@@ -99,6 +92,7 @@ export function EnglishCoachScreen({
   onSnapshotChange,
   onClose,
   onOpenPractice,
+  pauseBeforeLeaveRef,
 }: CoachProps) {
   const theme = useTheme();
   const styles = createStyles(theme);
@@ -183,12 +177,17 @@ export function EnglishCoachScreen({
     });
     return paused !== null;
   }
-  async function returnToLearning(): Promise<void> {
+  async function confirmCanLeave(): Promise<boolean> {
     const paused = await pauseCurrentLesson();
     if (!paused) {
       setNotice("课程草稿尚未保存，请重试后再返回学习。");
-      return;
     }
+    return paused;
+  }
+  useImperativeHandle(pauseBeforeLeaveRef, () => confirmCanLeave);
+
+  async function returnToLearning(): Promise<void> {
+    if (!(await confirmCanLeave())) return;
     try {
       await onClose();
     } catch (error) {
@@ -498,15 +497,9 @@ export function EnglishCoachScreen({
       style={styles.screen}
     >
       <View style={styles.header}>
-        <Pressable
-          accessibilityLabel="返回学习"
-          accessibilityRole="button"
-          onPress={() => void returnToLearning()}
-          style={styles.modeOption}
-        >
-          <ChevronLeft color={theme.colors.text} size={22} />
-          <Text style={styles.modeText}>英语陪练</Text>
-        </Pressable>
+        <Text accessibilityRole="header" style={styles.headerTitle}>
+          英语陪练
+        </Text>
       </View>
 
       {notice ? (
@@ -859,18 +852,11 @@ function createStyles(theme: Theme) {
     screen: { flex: 1, backgroundColor: theme.colors.background },
     header: {
       minHeight: 64,
-      paddingHorizontal: 16,
-      alignItems: "center",
+      paddingHorizontal: 24,
+      alignItems: "flex-start",
       justifyContent: "center",
     },
-    modeOption: {
-      minHeight: 44,
-      paddingHorizontal: 12,
-      justifyContent: "center",
-      borderRadius: theme.radius.pill,
-    },
-    modeText: { fontSize: 14, color: theme.colors.mutedText, fontWeight: "600" },
-    modeTextActive: { color: theme.colors.accent },
+    headerTitle: { color: theme.colors.text, fontSize: 29, fontWeight: "700" },
     notice: {
       marginHorizontal: 16,
       marginTop: 12,
