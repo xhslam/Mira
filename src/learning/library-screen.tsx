@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import {
   ChevronDown,
@@ -35,8 +35,12 @@ import {
 } from "./learning-session";
 import { syncResourcePhrases } from "./resource-phrase-sync";
 
+import type { LearningLeaveRef } from "./learning-tab-transition";
+
 type LibraryFilter = "all" | "audio" | "video" | "text";
+
 type Props = Readonly<{
+  leaveGuardRef?: LearningLeaveRef;
   services: AppServices;
   snapshot: LearningSnapshot;
   onChange: (next: LearningSnapshot) => void;
@@ -44,7 +48,14 @@ type Props = Readonly<{
   theme: Theme;
 }>;
 
-export function LibraryScreen({ services, snapshot, onChange, onOpenPractice, theme }: Props) {
+export function LibraryScreen({
+  services,
+  snapshot,
+  onChange,
+  onOpenPractice,
+  theme,
+  leaveGuardRef,
+}: Props) {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const snapshotRef = useRef(snapshot);
   useEffect(() => {
@@ -54,6 +65,14 @@ export function LibraryScreen({ services, snapshot, onChange, onOpenPractice, th
   const [filter, setFilter] = useState<LibraryFilter>("all");
   const [expandedResourceId, setExpandedResourceId] = useState<string | null>(null);
   const [working, setWorking] = useState<"subtitle" | "translation" | "download" | null>(null);
+  const importing = useRef(false);
+  useImperativeHandle(leaveGuardRef, () => () => {
+    if (importing.current || working) {
+      setMessage("资料正在处理，请完成后再离开。");
+      return false;
+    }
+    return true;
+  });
   const filteredResources = snapshot.resources.filter(
     (resource) =>
       filter === "all" ||
@@ -212,14 +231,16 @@ export function LibraryScreen({ services, snapshot, onChange, onOpenPractice, th
   }
 
   async function importFromFileProvider() {
-    const result = await DocumentPicker.getDocumentAsync({
-      type: ["text/*", "audio/*", "video/*"],
-      copyToCacheDirectory: true,
-      multiple: false,
-    });
-    const asset = result.canceled ? null : result.assets[0];
-    if (!asset) return;
+    if (importing.current) return;
+    importing.current = true;
     try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ["text/*", "audio/*", "video/*"],
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      const asset = result.canceled ? null : result.assets[0];
+      if (!asset) return;
       const name = asset.name.replace(/\.[^.]+$/u, "");
       const isText =
         asset.mimeType?.startsWith("text/") ?? /\.(md|markdown|txt|srt|vtt)$/iu.test(asset.name);
@@ -254,10 +275,14 @@ export function LibraryScreen({ services, snapshot, onChange, onOpenPractice, th
       );
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : "无法导入这个文件。 ");
+    } finally {
+      importing.current = false;
     }
   }
 
   async function importFromPhotoLibrary() {
+    if (importing.current) return;
+    importing.current = true;
     try {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) {
@@ -293,6 +318,8 @@ export function LibraryScreen({ services, snapshot, onChange, onOpenPractice, th
       );
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : "无法导入这个相册视频。");
+    } finally {
+      importing.current = false;
     }
   }
 

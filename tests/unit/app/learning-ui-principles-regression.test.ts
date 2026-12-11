@@ -72,8 +72,11 @@ describe("learning UI principles", () => {
       ),
     ).toEqual(["资料库", "创建资料", "英语陪练"]);
     expect(source(shell)).toMatch(
-      /<\/View>,\s*section === "home" \? \(\s*<LearningHomeActions[\s\S]*?onOpenCoach=\{openCoach\}/u,
+      /renderBottomNavigation\(\s*<LearningHomeActions[\s\S]*?onOpenCoach=\{\(\) => void openFooterSection\("english-coach"\)\}/u,
     );
+    expect(source(shell).match(/<LearningHomeActions/g)).toHaveLength(1);
+    expect(source(shell)).not.toMatch(/section !== "practice"[^\n]*renderBottomNavigation/);
+    expect(source(home)).toContain("accessibilityState={{ selected: activeAction === id }}");
   });
 
   it("uses flat action rows instead of nested cards and prioritizes learning", () => {

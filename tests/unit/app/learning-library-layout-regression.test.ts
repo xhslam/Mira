@@ -49,7 +49,7 @@ describe("learning library visual hierarchy", () => {
     expect(learningScreen).toContain('accessibilityLabel="导入资料"');
     expect(learningScreen).toContain('accessibilityLabel="学习设置"');
     expect(learningScreen).not.toContain('accessibilityLabel="创建学习材料"');
-    expect(learningScreen).toContain('onOpenLibrary={() => navigate("library")}');
+    expect(learningScreen).toContain('onOpenLibrary={() => void openFooterSection("library")}');
     expect(learningScreen).toContain('section === "library" ? "home" : lastMainSection');
     expect(learningScreen).not.toContain("LEARNING_MAIN_TABS.map");
     expect(learningScreen).not.toContain("<DiscoverScreen");

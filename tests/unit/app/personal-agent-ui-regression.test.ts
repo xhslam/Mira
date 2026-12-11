@@ -55,7 +55,8 @@ describe("Personal Agent UI integration contract", () => {
     const coach = read("src/app/english-coach-screen.tsx");
     const chat = read("src/app/ai-workspace-screen.tsx");
     expect(learning).toContain("<EnglishCoachScreen");
-    expect(learning).toContain("const latest = await store.load()");
+    expect(learning).toContain("await store.save(next);\n          publishSnapshot(next);");
+    expect(learning).toContain("read: () => latestSnapshot.current");
     expect(coach.indexOf("const paused = await pauseCurrentLesson()")).toBeLessThan(
       coach.indexOf("await onClose()"),
     );

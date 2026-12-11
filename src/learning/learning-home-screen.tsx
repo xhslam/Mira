@@ -117,25 +117,32 @@ export function LearningHomeActions({
   onOpenLibrary,
   onOpenImport,
   onOpenCoach,
-}: HomeActionProps & Readonly<{ onOpenCoach: () => void }>) {
+  activeAction,
+}: HomeActionProps &
+  Readonly<{
+    onOpenCoach: () => void;
+    activeAction?: "library" | "create" | "coach" | undefined;
+  }>) {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const actions = [
-    { label: "资料库", icon: BookOpen, onPress: onOpenLibrary },
-    { label: "创建资料", icon: Plus, onPress: onOpenImport, featured: true },
-    { label: "英语陪练", icon: MessageCircle, onPress: onOpenCoach },
+    { label: "资料库", icon: BookOpen, onPress: onOpenLibrary, id: "library" },
+    { label: "创建资料", icon: Plus, onPress: onOpenImport, featured: true, id: "create" },
+    { label: "英语陪练", icon: MessageCircle, onPress: onOpenCoach, id: "coach" },
   ];
   return (
     <View style={styles.homeActions}>
       <View pointerEvents="none" style={styles.homeActionsTrack} />
-      {actions.map(({ label, icon: Icon, onPress, featured }) => (
+      {actions.map(({ label, icon: Icon, onPress, featured, id }) => (
         <Pressable
           key={label}
           accessibilityLabel={label}
           accessibilityRole="button"
+          accessibilityState={{ selected: activeAction === id }}
           onPress={onPress}
           style={({ pressed }) => [
             styles.homeAction,
             featured && styles.createAction,
+            activeAction === id && !featured && styles.homeActionSelected,
             pressed && styles.pressed,
           ]}
         >
@@ -323,6 +330,10 @@ function createStyles(theme: Theme) {
     homeActions: {
       alignItems: "center",
       flexDirection: "row",
+    },
+    homeActionSelected: {
+      backgroundColor: theme.colors.surfaceMuted,
+      borderRadius: theme.radius.pill,
     },
     homeActionsTrack: {
       ...StyleSheet.absoluteFill,

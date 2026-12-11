@@ -453,11 +453,11 @@ function NativeAppShellScreen() {
             ) : state.activeTab === "learn" ? (
               <View style={styles.destination}>
                 <LearningScreen
-                  renderBottomNavigation={(actions) => (
+                  renderBottomNavigation={(actions, requestExit) => (
                     <PrimaryNavigation
                       activeTab="learn"
                       clickVibration={clickVibration}
-                      onSelect={navigatePrimary}
+                      onSelect={(tab) => requestExit(() => navigatePrimary(tab))}
                     >
                       {actions}
                     </PrimaryNavigation>

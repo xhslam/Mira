@@ -295,10 +295,7 @@ export function AgentHomeScreen({
                         </Text>
                       </View>
                       <Text numberOfLines={1} style={styles.preview}>
-                        {item.preview
-                          ?.replace(/\*\*|__/g, "")
-                          .replace(/\s+/g, " ")
-                          .trim() || "暂无消息"}
+                        {item.preview || "暂无消息"}
                       </Text>
                     </View>
                   </Pressable>

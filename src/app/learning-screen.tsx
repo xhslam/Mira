@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -46,6 +46,10 @@ import { LearningResourceSearchSheet } from "../learning/learning-resource-searc
 import { UrlImportScreen } from "../learning/url-import-screen";
 import type { LearningResource, LearningSnapshot } from "../learning/learning-types";
 
+import {
+  createLearningTabGate,
+  type LearningLeaveGuard,
+} from "../learning/learning-tab-transition";
 import { useAndroidBack } from "./use-android-back";
 
 export function LearningScreen({
@@ -53,7 +57,10 @@ export function LearningScreen({
   renderBottomNavigation,
 }: Readonly<{
   services: AppServices;
-  renderBottomNavigation: (actions?: ReactNode) => ReactNode;
+  renderBottomNavigation: (
+    actions: ReactNode,
+    requestExit: (leave: () => void) => void,
+  ) => ReactNode;
 }>) {
   const theme = useTheme();
   const styles = createStyles(theme);
@@ -63,6 +70,13 @@ export function LearningScreen({
   const [loadRevision, setLoadRevision] = useState(0);
   const [showImportSheet, setShowImportSheet] = useState(false);
   const [showResourceSearch, setShowResourceSearch] = useState(false);
+  const leaveGuardRef = useRef<LearningLeaveGuard | null>(null);
+  const runTransition = useMemo(() => createLearningTabGate<LearningSnapshot>(), []);
+  const latestSnapshot = useRef<LearningSnapshot | null>(null);
+  function publishSnapshot(next: LearningSnapshot) {
+    latestSnapshot.current = next;
+    setSnapshot(next);
+  }
   const [lastMainSection, setLastMainSection] = useState<LearningMainSection>("home");
 
   useEffect(() => {
@@ -73,7 +87,7 @@ export function LearningScreen({
         const loaded = await store.load();
         const seeded = seedLearningSnapshot(loaded, new Date().toISOString());
         if (seeded !== loaded) await store.save(seeded);
-        if (!cancelled) setSnapshot(seeded);
+        if (!cancelled) publishSnapshot(seeded);
       } catch (reason) {
         if (!cancelled)
           setError(reason instanceof Error ? reason.message : "学习数据暂时无法载入。");
@@ -91,7 +105,7 @@ export function LearningScreen({
   }
 
   async function update(next: LearningSnapshot) {
-    setSnapshot(next);
+    publishSnapshot(next);
     try {
       await store.save(next);
     } catch (reason) {
@@ -99,11 +113,40 @@ export function LearningScreen({
     }
   }
 
-  function withBottomNavigation(content: ReactNode, actions?: ReactNode) {
+  function withBottomNavigation(content: ReactNode) {
     return (
       <View style={styles.root}>
         {content}
-        {snapshot?.ui.section !== "practice" ? renderBottomNavigation(actions) : null}
+        {renderBottomNavigation(
+          <LearningHomeActions
+            theme={theme}
+            activeAction={
+              section === "library"
+                ? "library"
+                : section === "english-coach"
+                  ? "coach"
+                  : section === "craft" || section === "url-import" || showImportSheet
+                    ? "create"
+                    : undefined
+            }
+            onOpenLibrary={() => void openFooterSection("library")}
+            onOpenImport={() => {
+              if (snapshot) setShowImportSheet(true);
+            }}
+            onOpenCoach={() => void openFooterSection("english-coach")}
+          />,
+          requestAppExit,
+        )}
+        {snapshot ? (
+          <LearningImportSheet
+            visible={showImportSheet}
+            theme={theme}
+            onClose={() => setShowImportSheet(false)}
+            onOpenCraft={() => void openFooterSection("craft")}
+            onOpenUrl={() => void openFooterSection("url-import")}
+            onSelectIntent={(intent) => void openFooterSection("library", intent)}
+          />
+        ) : null}
       </View>
     );
   }
@@ -115,7 +158,7 @@ export function LearningScreen({
     section === "settings" ||
     section === "url-import";
   function returnFromHeader() {
-    if (snapshot) navigate(section === "library" ? "home" : lastMainSection);
+    void openFooterSection(section === "library" ? "home" : lastMainSection);
   }
   useAndroidBack(canReturnFromHeader, returnFromHeader);
 
@@ -142,54 +185,75 @@ export function LearningScreen({
 
   const activeSnapshot = snapshot;
 
-  function navigate(next: LearningMainSection | "settings") {
-    if (!snapshot) return;
-    if (isLearningMainSection(next)) setLastMainSection(next);
-    void update(
-      Object.freeze({
-        ...snapshot,
-        ui: Object.freeze({ ...snapshot.ui, section: next }),
-      }),
-    );
+  function updateFromPage(next: LearningSnapshot) {
+    // A late completion from the old page must never restore its previous route.
+    if (
+      latestSnapshot.current &&
+      resolveLearningSurface(latestSnapshot.current.ui.section) === section
+    ) {
+      void update(next);
+    }
   }
 
   function openSettings() {
-    if (isLearningMainSection(section)) setLastMainSection(section);
-    navigate("settings");
+    void openFooterSection("settings");
   }
 
-  function openCoach() {
-    if (isLearningMainSection(section)) setLastMainSection(section);
-    void update(
-      Object.freeze({
-        ...activeSnapshot,
-        ui: Object.freeze({ ...activeSnapshot.ui, section: "english-coach" }),
-      }),
-    );
-  }
-
-  function openCraft() {
-    if (isLearningMainSection(section)) setLastMainSection(section);
-    void update(
-      Object.freeze({
-        ...activeSnapshot,
-        ui: Object.freeze({ ...activeSnapshot.ui, section: "craft" }),
-      }),
-    );
-  }
-
-  function openUrlImport() {
-    if (isLearningMainSection(section)) setLastMainSection(section);
-    void update(
-      Object.freeze({
-        ...activeSnapshot,
-        ui: Object.freeze({
-          ...activeSnapshot.ui,
-          section: "url-import",
-          importIntent: null,
+  async function openFooterSection(
+    next: LearningMainSection | "settings" | "english-coach" | "craft" | "url-import",
+    importIntent?: LearningSnapshot["ui"]["importIntent"],
+  ) {
+    if (!snapshot || (section === next && importIntent === undefined)) return;
+    await guardLearningNavigation(async (current) => {
+      if (isLearningMainSection(next)) setLastMainSection(next);
+      else if (isLearningMainSection(section)) setLastMainSection(section);
+      await update(
+        Object.freeze({
+          ...current,
+          ui: Object.freeze({
+            ...current.ui,
+            section: next,
+            ...(importIntent !== undefined || next === "url-import"
+              ? { importIntent: importIntent ?? null }
+              : {}),
+          }),
         }),
-      }),
-    );
+      );
+    });
+  }
+
+  function requestAppExit(leave: () => void) {
+    // A broken/missing store must never trap the user on the loading screen.
+    if (!snapshot) {
+      leave();
+      return;
+    }
+    void guardLearningNavigation(() => {
+      latestSnapshot.current = null;
+      leave();
+    });
+  }
+
+  async function guardLearningNavigation(
+    commit: (current: LearningSnapshot) => void | Promise<void>,
+  ) {
+    const requiresGuard =
+      section === "english-coach" ||
+      section === "craft" ||
+      section === "library" ||
+      section === "url-import" ||
+      section === "practice";
+    try {
+      await runTransition({
+        read: () => latestSnapshot.current,
+        ownsRoute: (state) => resolveLearningSurface(state.ui.section) === section,
+        // Fail closed if the child has not yet installed its guard.
+        allow: () => (requiresGuard ? (leaveGuardRef.current?.() ?? false) : true),
+        commit,
+      });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "暂时无法切换学习页面。");
+    }
   }
 
   function openResource(resource: LearningResource) {
@@ -209,20 +273,13 @@ export function LearningScreen({
       <EnglishCoachScreen
         services={services}
         snapshot={activeSnapshot}
+        pauseBeforeLeaveRef={leaveGuardRef}
         onSnapshotChange={async (next) => {
+          // Publish only acknowledged drafts: a failed pause must keep the coach open.
           await store.save(next);
-          setSnapshot(next);
+          publishSnapshot(next);
         }}
-        onClose={async () => {
-          // Read the successfully paused latest draft rather than the render-time snapshot.
-          const latest = await store.load();
-          const next = Object.freeze({
-            ...latest,
-            ui: Object.freeze({ ...latest.ui, section: lastMainSection }),
-          });
-          await store.save(next);
-          setSnapshot(next);
-        }}
+        onClose={() => openFooterSection(lastMainSection)}
         onOpenPractice={() => setLastMainSection("home")}
       />,
     );
@@ -232,7 +289,7 @@ export function LearningScreen({
     return withBottomNavigation(
       <PhraseMemoryScreen
         snapshot={activeSnapshot}
-        onChange={(next) => void update(next)}
+        onChange={updateFromPage}
         onClose={() =>
           void update(
             Object.freeze({
@@ -252,15 +309,9 @@ export function LearningScreen({
         services={services}
         snapshot={activeSnapshot}
         theme={theme}
-        onChange={(next) => void update(next)}
-        onClose={() =>
-          void update(
-            Object.freeze({
-              ...activeSnapshot,
-              ui: Object.freeze({ ...activeSnapshot.ui, section: lastMainSection }),
-            }),
-          )
-        }
+        onChange={updateFromPage}
+        leaveGuardRef={leaveGuardRef}
+        onClose={() => void openFooterSection(lastMainSection)}
       />,
     );
   }
@@ -384,9 +435,10 @@ export function LearningScreen({
       {section === "practice" ? (
         <View style={styles.practiceShell}>
           <PracticeScreen
+            leaveGuardRef={leaveGuardRef}
             services={services}
             snapshot={snapshot}
-            onChange={(next) => void update(next)}
+            onChange={updateFromPage}
             theme={theme}
           />
         </View>
@@ -404,15 +456,16 @@ export function LearningScreen({
               snapshot={snapshot}
               theme={theme}
               onOpenImport={() => setShowImportSheet(true)}
-              onOpenLibrary={() => navigate("library")}
+              onOpenLibrary={() => void openFooterSection("library")}
               onOpenResource={openResource}
             />
           ) : null}
           {section === "library" ? (
             <LibraryScreen
+              leaveGuardRef={leaveGuardRef}
               services={services}
               snapshot={snapshot}
-              onChange={(next) => void update(next)}
+              onChange={updateFromPage}
               onOpenPractice={openLibraryResource}
               theme={theme}
             />
@@ -420,7 +473,7 @@ export function LearningScreen({
           {section === "settings" ? (
             <SettingsScreen
               snapshot={snapshot}
-              onChange={(next) => void update(next)}
+              onChange={updateFromPage}
               onOpenPhraseMemory={() =>
                 void update(
                   Object.freeze({
@@ -435,29 +488,15 @@ export function LearningScreen({
           ) : null}
           {section === "url-import" ? (
             <UrlImportScreen
+              leaveGuardRef={leaveGuardRef}
               snapshot={snapshot}
-              onChange={(next) => void update(next)}
+              onChange={updateFromPage}
               theme={theme}
             />
           ) : null}
         </ScrollView>
       )}
 
-      <LearningImportSheet
-        visible={showImportSheet}
-        theme={theme}
-        onClose={() => setShowImportSheet(false)}
-        onOpenCraft={openCraft}
-        onOpenUrl={openUrlImport}
-        onSelectIntent={(intent) =>
-          void update(
-            Object.freeze({
-              ...activeSnapshot,
-              ui: Object.freeze({ ...activeSnapshot.ui, section: "library", importIntent: intent }),
-            }),
-          )
-        }
-      />
       <LearningResourceSearchSheet
         visible={showResourceSearch}
         resources={activeSnapshot.resources}
@@ -466,14 +505,6 @@ export function LearningScreen({
         onOpenResource={openResource}
       />
     </View>,
-    section === "home" ? (
-      <LearningHomeActions
-        theme={theme}
-        onOpenLibrary={() => navigate("library")}
-        onOpenImport={() => setShowImportSheet(true)}
-        onOpenCoach={openCoach}
-      />
-    ) : null,
   );
 }
 

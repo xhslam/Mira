@@ -3,6 +3,10 @@ import { z } from "zod";
 import type { SearchDatabase } from "../search/sqlite-search-index";
 import { parseWorkspaceId } from "../domain/identifiers";
 import type { AiStore, AiToolAuditRecord } from "./ai-store";
+import {
+  CONVERSATION_PREVIEW_SOURCE_LIMIT,
+  createConversationPreviewCache,
+} from "./conversation-preview";
 import type { AiProposal, AiProposalId } from "./proposal";
 import type { AiAutomation, AiAutomationId, AiExecution, AiExecutionId } from "./automation";
 import type {
@@ -100,7 +104,8 @@ const conversationRowSchema = z
     id: z.string().uuid(),
     workspace_id: z.string().uuid(),
     title: z.string(),
-    preview: z.string().nullable().optional(),
+    preview_source: z.string().nullable(),
+    preview_role: z.string().nullable(),
     pinned: z.union([z.literal(0), z.literal(1)]),
     provider_profile_id: z.string().uuid().nullable(),
     created_at: z.number(),
@@ -227,15 +232,21 @@ function fromProviderRow(input: unknown): AiProviderProfile {
   return parsed.value;
 }
 
-function fromConversationRow(input: unknown): AiConversation {
+function fromConversationRow(
+  input: unknown,
+  project: ReturnType<typeof createConversationPreviewCache>,
+): AiConversation {
   const row = conversationRowSchema.parse(input);
   const workspaceId = parseWorkspaceId(row.workspace_id);
   if (!workspaceId.ok) throw new Error("Invalid AI conversation workspace identity");
+  const preview =
+    project(row.id, row.preview_source ?? "", row.preview_role) ||
+    (row.preview_role === "assistant" && row.preview_source?.trim() ? "查看完整回复" : "");
   return Object.freeze({
     id: row.id as AiConversationId,
     workspaceId: workspaceId.value,
     title: row.title,
-    ...(row.preview ? { preview: row.preview } : {}),
+    ...(preview ? { preview } : {}),
     ...(row.pinned === 1 ? { pinned: true } : {}),
     providerProfileId: row.provider_profile_id as AiProviderProfileId | null,
     createdAt: new Date(row.created_at).toISOString(),
@@ -339,6 +350,7 @@ function fromExecutionRow(input: unknown): AiExecution {
 }
 
 export function createSqliteAiStore(database: SearchDatabase): AiStore {
+  const previewFor = createConversationPreviewCache();
   let initialized = false;
   async function initialize(): Promise<void> {
     if (initialized) return;
@@ -428,14 +440,23 @@ export function createSqliteAiStore(database: SearchDatabase): AiStore {
       await initialize();
       const sort = order === "history" ? "c.pinned DESC, " : "";
       const rows = await database.getAllAsync<unknown>(
-        `SELECT c.id, c.workspace_id, c.title, c.provider_profile_id, c.created_at, c.updated_at, c.pinned,
-           (SELECT substr(m.content, 1, 240) FROM ai_messages AS m
-            WHERE m.conversation_id = c.id AND length(trim(m.content)) > 0
-            ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) AS preview
-         FROM ai_conversations AS c WHERE c.workspace_id = ? ORDER BY ${sort}c.updated_at DESC, c.id LIMIT 100`,
+        `WITH recent AS (
+           SELECT c.id, c.workspace_id, c.title, c.provider_profile_id, c.created_at, c.updated_at, c.pinned
+           FROM ai_conversations AS c
+           WHERE c.workspace_id = ? ORDER BY ${sort}c.updated_at DESC, c.id LIMIT 100
+         )
+         SELECT c.*, substr(latest.content, 1, ${CONVERSATION_PREVIEW_SOURCE_LIMIT + 1}) AS preview_source,
+           latest.role AS preview_role
+         FROM recent AS c
+         LEFT JOIN ai_messages AS latest ON latest.rowid = (
+           SELECT m.rowid FROM ai_messages AS m
+           WHERE m.conversation_id = c.id AND trim(m.content, char(9, 10, 11, 12, 13, 32)) <> ''
+           ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1
+         )
+         ORDER BY ${sort}c.updated_at DESC, c.id`,
         workspaceId,
       );
-      return Object.freeze(rows.map(fromConversationRow));
+      return Object.freeze(rows.map((row) => fromConversationRow(row, previewFor)));
     },
     async upsertConversation(conversation, mode) {
       await initialize();
