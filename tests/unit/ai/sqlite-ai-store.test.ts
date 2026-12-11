@@ -111,9 +111,10 @@ describe("SQLite AI store", () => {
           updatedAt: "2026-08-01T00:00:00.000Z",
         });
       }
+      const reply = "## 先给结论\n\n**“晚上吃饭”**本身不会让你得。 " + "x".repeat(280);
       for (const [conversationId, content] of [
         [first, "Older message"],
-        [first, "Latest reply " + "x".repeat(280)],
+        [first, reply],
         [first, "  "],
         [other, "Different workspace"],
       ] as const) {
@@ -131,7 +132,24 @@ describe("SQLite AI store", () => {
       expect(entries.map(({ title }) => title)).toEqual(["Empty", "First"]);
       expect(entries[0]?.preview).toBeUndefined();
       expect(entries[1]?.preview).toHaveLength(240);
-      expect(entries[1]?.preview).toMatch(/^Latest reply /);
+      expect(entries[1]?.preview).toMatch(/^先给结论 “晚上吃饭”本身不会让你得。 /);
+      expect((await store.listConversations(workspace, "history"))[1]?.preview).toBe(
+        entries[1]?.preview,
+      );
+      expect((await store.listMessages(first)).map(({ content }) => content)).toContain(reply);
+
+      const literalUserText = "## Keep __literal__ and **asterisks**";
+      await store.upsertMessage({
+        id: randomUUID() as AiMessageId,
+        conversationId: first,
+        role: "user",
+        content: literalUserText,
+        status: "completed",
+        createdAt: "2026-08-01T00:00:02.000Z",
+      });
+      expect((await store.listConversations(workspace, "history"))[1]?.preview).toBe(
+        literalUserText,
+      );
     } finally {
       database.close();
     }
