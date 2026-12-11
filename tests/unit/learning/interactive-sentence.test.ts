@@ -71,6 +71,23 @@ describe("single-sentence practice word spacing", () => {
     expect(html).toContain('style="color:#B44336">purchased</span> <span');
   });
 
+  it.each([
+    ["It is these problems that have caused me a great deal of inconvenience.", "is", "these"],
+    ["about the smart watch I purchased from your online store last week.", "purchased", "from"],
+  ])("renders corrected %s as distinct tappable words", (text, left, right) => {
+    const html = renderToStaticMarkup(
+      createElement(InteractiveSentence, {
+        text,
+        components: [],
+        dark: false,
+        style: undefined,
+        onWordPress: vi.fn(),
+      }),
+    );
+    expect(html.replace(/<[^>]+>/gu, "")).toBe(text);
+    expect(html).toContain(`role="button">${left} </span><span role="button">${right} `);
+  });
+
   it("puts following whitespace in the same tappable fragment without changing lookup terms", () => {
     expect(practiceSentencePieces("I started using it,")).toEqual([
       { display: "I ", word: "I" },

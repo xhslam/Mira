@@ -22,6 +22,7 @@ import {
 import type { AppServices } from "./app-services";
 import { useTheme, type Theme } from "./theme";
 import { EnglishCoachScreen } from "./english-coach-screen";
+import { SpeakingPracticeScreen } from "./speaking-practice-screen";
 import { MiraSheet } from "./mira-controls";
 import { createExpoLearningStore } from "../learning/expo-learning-store";
 import { seedLearningSnapshot } from "../learning/learning-seed";
@@ -77,6 +78,7 @@ export function LearningScreen({
     latestSnapshot.current = next;
     setSnapshot(next);
   }
+  const [legacyCoach, setLegacyCoach] = useState(false);
   const [lastMainSection, setLastMainSection] = useState<LearningMainSection>("home");
 
   useEffect(() => {
@@ -205,6 +207,7 @@ export function LearningScreen({
   ) {
     if (!snapshot || (section === next && importIntent === undefined)) return;
     await guardLearningNavigation(async (current) => {
+      if (next !== "english-coach") setLegacyCoach(false);
       if (isLearningMainSection(next)) setLastMainSection(next);
       else if (isLearningMainSection(section)) setLastMainSection(section);
       await update(
@@ -269,6 +272,17 @@ export function LearningScreen({
     void update(openLearningResource(snapshotForOpen, resource.id));
   }
   if (section === "english-coach") {
+    if (!legacyCoach) {
+      return withBottomNavigation(
+        <SpeakingPracticeScreen
+          services={services}
+          settings={activeSnapshot.settings}
+          leaveGuardRef={leaveGuardRef}
+          onClose={() => void openFooterSection(lastMainSection)}
+          onLegacy={() => void guardLearningNavigation(() => setLegacyCoach(true))}
+        />,
+      );
+    }
     return withBottomNavigation(
       <EnglishCoachScreen
         services={services}
@@ -279,8 +293,11 @@ export function LearningScreen({
           await store.save(next);
           publishSnapshot(next);
         }}
-        onClose={() => openFooterSection(lastMainSection)}
-        onOpenPractice={() => setLastMainSection("home")}
+        onClose={() => guardLearningNavigation(() => setLegacyCoach(false))}
+        onOpenPractice={() => {
+          setLegacyCoach(false);
+          setLastMainSection("home");
+        }}
       />,
     );
   }
@@ -334,60 +351,59 @@ export function LearningScreen({
       <View
         style={[
           styles.header,
-          section !== "home" && styles.headerWithBack,
+          section === "library" && styles.libraryToolbar,
+          section !== "home" && section !== "library" && styles.headerWithBack,
           (section === "home" || section === "practice") && styles.studyHeader,
         ]}
       >
-        <View style={styles.headerIdentity}>
-          {section !== "home" ? (
-            <Pressable
-              accessibilityLabel={
-                section === "practice"
-                  ? lastMainSection === "library"
-                    ? "返回资料"
-                    : "返回今天"
-                  : section === "url-import"
+        {section !== "library" ? (
+          <View style={styles.headerIdentity}>
+            {section !== "home" ? (
+              <Pressable
+                accessibilityLabel={
+                  section === "practice"
                     ? lastMainSection === "library"
                       ? "返回资料"
                       : "返回今天"
-                    : "返回学习"
-              }
-              accessibilityRole="button"
-              onPress={returnFromHeader}
-              style={({ pressed }) => [
-                styles.iconButton,
-                styles.plainIconButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <ChevronLeft color={theme.colors.text} size={25} />
-            </Pressable>
-          ) : null}
-          <View style={styles.headerCopy}>
-            {section !== "practice" ? (
-              <Text
-                accessibilityRole="header"
-                numberOfLines={2}
-                style={
-                  section === "home" || section === "library" ? styles.brand : styles.headerTitle
+                    : section === "url-import"
+                      ? lastMainSection === "library"
+                        ? "返回资料"
+                        : "返回今天"
+                      : "返回学习"
                 }
+                accessibilityRole="button"
+                onPress={returnFromHeader}
+                style={({ pressed }) => [
+                  styles.iconButton,
+                  styles.plainIconButton,
+                  pressed && styles.pressed,
+                ]}
               >
-                {section === "settings"
-                  ? "学习设置"
-                  : section === "url-import"
-                    ? "通过 URL 导入"
-                    : section === "library"
-                      ? "资料库"
+                <ChevronLeft color={theme.colors.text} size={25} />
+              </Pressable>
+            ) : null}
+            <View style={styles.headerCopy}>
+              {section !== "practice" ? (
+                <Text
+                  accessibilityRole="header"
+                  numberOfLines={2}
+                  style={section === "home" ? styles.brand : styles.headerTitle}
+                >
+                  {section === "settings"
+                    ? "学习设置"
+                    : section === "url-import"
+                      ? "通过 URL 导入"
                       : "学习"}
-              </Text>
-            ) : null}
-            {section === "practice" && practiceSentences.length > 0 ? (
-              <Text style={styles.practiceCounter}>
-                第 {practiceIndex + 1} 句 / 共 {practiceSentences.length} 句
-              </Text>
-            ) : null}
+                </Text>
+              ) : null}
+              {section === "practice" && practiceSentences.length > 0 ? (
+                <Text style={styles.practiceCounter}>
+                  第 {practiceIndex + 1} 句 / 共 {practiceSentences.length} 句
+                </Text>
+              ) : null}
+            </View>
           </View>
-        </View>
+        ) : null}
         <View style={styles.headerActions}>
           {section === "library" ? (
             <Pressable
@@ -760,6 +776,7 @@ function createStyles(theme: Theme) {
       paddingLeft: 24,
       paddingRight: 14,
     },
+    libraryToolbar: { justifyContent: "flex-end", minHeight: 52 },
     headerWithBack: { paddingLeft: 8 },
     brand: { color: theme.colors.text, fontSize: 29, fontWeight: "700", flexShrink: 1 },
     headerTitle: { color: theme.colors.text, fontSize: 18, fontWeight: "600", flexShrink: 1 },

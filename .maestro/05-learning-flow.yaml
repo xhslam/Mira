@@ -9,11 +9,20 @@ appId: ${APP_ID}
 - assertVisible: "创建资料"
 - tapOn: "资料库"
 - assertVisible: "搜索资料"
-- tapOn: "返回学习"
+- assertVisible: "创建资料"
 - tapOn: "创建资料"
 - assertVisible: "创建学习材料"
 - tapOn: "关闭导入资料"
 - tapOn: "学习设置"
 - assertVisible: "学习设置"
 - tapOn: "返回学习"
+- assertVisible: "英语陪练"
+- tapOn: "英语陪练"
+- assertVisible:
+    id: speaking-mode-daily
+- assertVisible:
+    id: speaking-mode-mock
+- assertVisible:
+    id: speaking-mode-interview
+- pressKey: Back
 - assertVisible: "英语陪练"
