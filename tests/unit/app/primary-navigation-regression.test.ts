@@ -41,8 +41,9 @@ describe("four-page primary navigation", () => {
     expect(shell.match(/<PrimaryNavigation\b/gu)).toHaveLength(4);
     expect(shell).toContain('activeTab="files"');
     expect(shell).toMatch(
-      /<LearningScreen[\s\S]*?renderBottomNavigation=\{\(actions\) => \(\s*<PrimaryNavigation\s+activeTab="learn"[\s\S]*?\{actions\}\s*<\/PrimaryNavigation>/u,
+      /<LearningScreen[\s\S]*?renderBottomNavigation=\{\(actions, requestExit\) => \(\s*<PrimaryNavigation\s+activeTab="learn"[\s\S]*?\{actions\}\s*<\/PrimaryNavigation>/u,
     );
+    expect(shell).toContain("onSelect={(tab) => requestExit(() => navigatePrimary(tab))}");
     expect(shell).not.toContain('accessibilityRole="tablist"');
     expect(navigation).toContain("expanded={open}");
     expect(navigation).toMatch(

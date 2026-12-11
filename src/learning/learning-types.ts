@@ -1,3 +1,4 @@
+import type { MemorizationCursor } from "./domain/analysis/memorization-chunks";
 import type { SentenceComponent } from "./domain/analysis/sentence-components";
 import type {
   LocalLearningGoal,
@@ -288,6 +289,7 @@ export type LearningUiState = Readonly<{
   section: LearningSection;
   selectedResourceId: string | null;
   selectedSentenceId: string | null;
+  memorizationCursor?: MemorizationCursor;
   activeTranscriptTrackId: string | null;
   selectedConversationId: string | null;
   selectedCourseId: string | null;

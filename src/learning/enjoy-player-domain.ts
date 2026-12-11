@@ -1,3 +1,5 @@
+import { normalizeEnglishWordSeparators } from "./domain/analysis/sentence-spacing";
+
 export type CaptionCue = Readonly<{
   index: number;
   startMs: number;
@@ -162,7 +164,7 @@ export function tokenizeWords(value: string): readonly string[] {
  * common English abbreviations are preserved.
  */
 export function splitLearningSentences(value: string): readonly string[] {
-  const normalized = value
+  const normalized = normalizeEnglishWordSeparators(value)
     .replace(/^---[\s\S]*?---\s*/u, "")
     .replace(/```[\s\S]*?```/gu, " ")
     .replace(/!\[[^\]]*\]\([^)]*\)/gu, " ")

@@ -1,5 +1,5 @@
 import { useAndroidBack } from "./use-android-back";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -11,15 +11,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import {
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  CircleAlert,
-  Pause,
-  Play,
-  Sparkles,
-} from "lucide-react-native";
+import { Check, ChevronRight, CircleAlert, Pause, Play, Sparkles } from "lucide-react-native";
 import type { AppServices } from "./app-services";
 import { useTheme, type Theme } from "./theme";
 import { collectLearningResponse } from "../learning/learning-ai";
@@ -56,6 +48,8 @@ import {
   saveConfirmedEnglishLesson,
 } from "../learning/english-coach-storage";
 import type { LearningSnapshot } from "../learning/learning-types";
+import type { LearningLeaveRef } from "../learning/learning-tab-transition";
+import { confirmDiscardLearningDraft } from "../learning/learning-leave-prompt";
 import { createSerializedStateQueue } from "../learning/serialized-state-queue";
 
 type CoachProps = Readonly<{
@@ -63,6 +57,7 @@ type CoachProps = Readonly<{
   snapshot: LearningSnapshot;
   onSnapshotChange: (next: LearningSnapshot) => Promise<void>;
   onClose: () => Promise<void>;
+  pauseBeforeLeaveRef?: LearningLeaveRef;
   onOpenPractice: () => void;
 }>;
 
@@ -99,6 +94,7 @@ export function EnglishCoachScreen({
   onSnapshotChange,
   onClose,
   onOpenPractice,
+  pauseBeforeLeaveRef,
 }: CoachProps) {
   const theme = useTheme();
   const styles = createStyles(theme);
@@ -119,6 +115,7 @@ export function EnglishCoachScreen({
     sessionId: string;
     candidates: readonly EnglishLessonCandidate[];
   }> | null>(null);
+  const pendingWrites = useRef(0);
   const idSequenceRef = useRef(0);
   const snapshotQueueRef = useRef(createSerializedStateQueue(snapshot, onSnapshotChange));
   function nextEventId(prefix: string): string {
@@ -153,11 +150,14 @@ export function EnglishCoachScreen({
   async function commitSnapshot(
     transform: (current: LearningSnapshot) => LearningSnapshot,
   ): Promise<LearningSnapshot | null> {
+    pendingWrites.current += 1;
     try {
       return await snapshotQueueRef.current.enqueue(transform);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "课程草稿暂时无法保存，请重试。");
       return null;
+    } finally {
+      pendingWrites.current -= 1;
     }
   }
   async function updateSession(
@@ -170,7 +170,8 @@ export function EnglishCoachScreen({
   }
   async function pauseCurrentLesson(): Promise<boolean> {
     abortRef.current?.abort();
-    if (!activeEnglishLesson(snapshotQueueRef.current.current())) return true;
+    if (!pendingWrites.current && !activeEnglishLesson(snapshotQueueRef.current.current()))
+      return true;
     const paused = await updateSession((current) => {
       const pendingDraft = candidateOverridesRef.current;
       const withLatestDraft =
@@ -183,13 +184,32 @@ export function EnglishCoachScreen({
     });
     return paused !== null;
   }
-  async function returnToLearning(): Promise<void> {
+  async function confirmCanLeave(): Promise<boolean> {
+    // Candidate selections are persisted by the queue. Free text is local until submitted.
+    if (
+      (!session && scenario.trim()) ||
+      answer.trim() ||
+      candidateEnglish.trim() ||
+      candidateTranslation.trim()
+    ) {
+      if (
+        !(await confirmDiscardLearningDraft(
+          "当前还没有提交的输入将被丢弃，已保存的课程进度会保留。",
+        ))
+      )
+        return false;
+    }
     const paused = await pauseCurrentLesson();
     if (!paused) {
       setNotice("课程草稿尚未保存，请重试后再返回学习。");
-      return;
     }
+    return paused;
+  }
+  useImperativeHandle(pauseBeforeLeaveRef, () => confirmCanLeave);
+
+  async function returnToLearning(): Promise<void> {
     try {
+      // The parent routes Android Back and every footer action through the same guard.
       await onClose();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "暂时无法返回学习，请重试。");
@@ -219,6 +239,7 @@ export function EnglishCoachScreen({
           Object.freeze({ role: "user" as const, content: `为这个场景生成课程：${trimmed}` }),
         ]),
       });
+      if (abort.signal.aborted) return;
       const parsed = parseEnglishLessonPlan(raw);
       const replayIds = assertAuthorizedReplayIds(parsed.selectedReplayExpressionIds, replay);
       const created = createEnglishLessonSession({
@@ -498,15 +519,9 @@ export function EnglishCoachScreen({
       style={styles.screen}
     >
       <View style={styles.header}>
-        <Pressable
-          accessibilityLabel="返回学习"
-          accessibilityRole="button"
-          onPress={() => void returnToLearning()}
-          style={styles.modeOption}
-        >
-          <ChevronLeft color={theme.colors.text} size={22} />
-          <Text style={styles.modeText}>英语陪练</Text>
-        </Pressable>
+        <Text accessibilityRole="header" style={styles.headerTitle}>
+          英语陪练
+        </Text>
       </View>
 
       {notice ? (
@@ -859,18 +874,11 @@ function createStyles(theme: Theme) {
     screen: { flex: 1, backgroundColor: theme.colors.background },
     header: {
       minHeight: 64,
-      paddingHorizontal: 16,
-      alignItems: "center",
+      paddingHorizontal: 24,
+      alignItems: "flex-start",
       justifyContent: "center",
     },
-    modeOption: {
-      minHeight: 44,
-      paddingHorizontal: 12,
-      justifyContent: "center",
-      borderRadius: theme.radius.pill,
-    },
-    modeText: { fontSize: 14, color: theme.colors.mutedText, fontWeight: "600" },
-    modeTextActive: { color: theme.colors.accent },
+    headerTitle: { color: theme.colors.text, fontSize: 29, fontWeight: "700" },
     notice: {
       marginHorizontal: 16,
       marginTop: 12,
