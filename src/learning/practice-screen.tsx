@@ -82,6 +82,13 @@ import {
 import { collectLearningResponse } from "./learning-ai";
 import { InteractiveSentence } from "./presentation/transcript/interactive-sentence";
 import { normalizeEnglishWordSeparators } from "./domain/analysis/sentence-spacing";
+import {
+  adjacentMemorizationStep,
+  memorizationChunks,
+  memorizationCursor,
+  resolveMemorizationChunk,
+  sliceMemorizationRoles,
+} from "./domain/analysis/memorization-chunks";
 
 type Props = Readonly<{
   services: AppServices;
@@ -128,6 +135,15 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
     activeSentences.find((item) => item.id === snapshot.ui.selectedSentenceId) ??
     activeSentences[0] ??
     null;
+  const chunks = useMemo(
+    () => (resource && sentence ? memorizationChunks(resource, sentence) : []),
+    [resource, sentence],
+  );
+  const [showFullSentence, setShowFullSentence] = useState(false);
+  const chunkIndex = sentence
+    ? resolveMemorizationChunk(chunks, sentence, snapshot.ui.memorizationCursor)
+    : 0;
+  const heardChunksRef = useRef({ sentenceId: "", signature: "", starts: new Set<number>() });
   const player = useAudioPlayer(null);
   const [contextExplanation, setContextExplanation] = useState<string | null>(null);
   const [contextBusy, setContextBusy] = useState(false);
@@ -157,6 +173,8 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
   }, [sentence?.id]);
   const [toolsExpanded, setToolsExpanded] = useState(false);
   const [immersive, setImmersive] = useState(false);
+  const fullNavigation = showFullSentence || immersive;
+  const currentChunk = chunks.length > 1 && !fullNavigation ? chunks[chunkIndex] : undefined;
   const [notice, setNotice] = useState<string | null>(null);
   const echoRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const echoRecorderState = useAudioRecorderState(echoRecorder, 250);
@@ -261,7 +279,7 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
     onChange(next);
   }
 
-  function selectSentence(sentenceId: string, userInitiated = true) {
+  function selectSentence(sentenceId: string, userInitiated = true, chunkStart = 0) {
     if (!resource || echoBusyRef.current || echoRecordingRef.current) return;
     const target = activeSentences.find((item) => item.id === sentenceId);
     if (!target) return;
@@ -274,13 +292,24 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
         setVideoPlaying(false);
       }
       stopPlayback();
-      persist(
-        persistLearningPosition(snapshot, {
-          resource,
-          sentence: target,
-          positionMs: target.startMs ?? 0,
-        }),
-      );
+      const withPosition = persistLearningPosition(snapshot, {
+        resource,
+        sentence: target,
+        positionMs: target.startMs ?? 0,
+      });
+      if (memorizationChunks(resource, target).length > 1) {
+        persist(
+          Object.freeze({
+            ...withPosition,
+            ui: Object.freeze({
+              ...withPosition.ui,
+              memorizationCursor: memorizationCursor(target, chunkStart),
+            }),
+          }),
+        );
+      } else {
+        persist(withPosition);
+      }
       return;
     }
     persist(
@@ -347,13 +376,31 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
       return;
     }
     setIsSpeaking(true);
-    Speech.speak(normalizeEnglishWordSeparators(sentence.text), {
+    Speech.speak(normalizeEnglishWordSeparators(currentChunk?.text ?? sentence.text).trim(), {
       ...(resource.language.toLowerCase().startsWith("en") ? { language: "en-US" } : {}),
       rate: 0.9,
       onDone: () => {
         if (!isMountedRef.current || playbackIdRef.current !== playbackId) return;
         setIsSpeaking(false);
-        markListened(resource, sentence, sentence.endMs ?? sentence.startMs ?? 0);
+        if (!currentChunk) {
+          markListened(resource, sentence, sentence.endMs ?? sentence.startMs ?? 0);
+          return;
+        }
+        const cursor = memorizationCursor(sentence, currentChunk.start);
+        if (
+          heardChunksRef.current.sentenceId !== sentence.id ||
+          heardChunksRef.current.signature !== cursor.signature
+        ) {
+          heardChunksRef.current = {
+            sentenceId: sentence.id,
+            signature: cursor.signature,
+            starts: new Set(),
+          };
+        }
+        heardChunksRef.current.starts.add(currentChunk.start);
+        if (chunks.every(({ start }) => heardChunksRef.current.starts.has(start))) {
+          markListened(resource, sentence, 0);
+        }
       },
       onStopped: () => {
         if (isMountedRef.current && playbackIdRef.current === playbackId) setIsSpeaking(false);
@@ -372,7 +419,7 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
     positionMs: number,
   ) {
     persist(
-      persistLearningPosition(snapshot, {
+      persistLearningPosition(snapshotRef.current, {
         resource: activeResource,
         sentence: activeSentence,
         positionMs,
@@ -901,10 +948,36 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
     if (resource?.mediaKind === "audio") void audioSession.selectCue(fullCue);
   }
 
-  function selectAdjacent(offset: number) {
+  function selectAdjacent(offset: -1 | 1) {
     if (!resource || !sentence) return;
-    const target = activeSentences[activeSentences.indexOf(sentence) + offset];
-    if (target) selectSentence(target.id);
+    if (echoBusyRef.current || echoRecordingRef.current) return;
+    const step = adjacentMemorizationStep(
+      resource,
+      activeSentences,
+      sentence,
+      chunks,
+      chunkIndex,
+      offset,
+      fullNavigation,
+    );
+    if (!step) return;
+    if (step.sentence.id === sentence.id && step.chunk) {
+      stopPlayback();
+      setNotice(null);
+      persist(
+        Object.freeze({
+          ...snapshot,
+          ui: Object.freeze({
+            ...snapshot.ui,
+            selectedResourceId: resource.id,
+            selectedSentenceId: sentence.id,
+            memorizationCursor: memorizationCursor(sentence, step.chunk.start),
+          }),
+        }),
+      );
+      return;
+    }
+    selectSentence(step.sentence.id, true, step.chunk?.start ?? 0);
   }
 
   async function generateMissingTranslations() {
@@ -959,6 +1032,10 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
   }
 
   const sentenceIndex = activeSentences.indexOf(sentence);
+  const atFirstStep = sentenceIndex === 0 && (!currentChunk || chunkIndex === 0);
+  const atLastStep =
+    sentenceIndex === activeSentences.length - 1 &&
+    (!currentChunk || chunkIndex === chunks.length - 1);
   const positionSegments = Math.min(activeSentences.length, 8);
   const activeSegment = Math.floor((sentenceIndex / activeSentences.length) * positionSegments);
   const hasTimedMedia = Boolean(
@@ -1012,6 +1089,7 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
         item.sourceHash === fingerprintText(sentence.text) &&
         item.state === "ready",
     ) ?? null;
+  const sentenceRoles = parseSentenceComponents(currentAnalysis?.sentenceComponents, sentence.text);
   const echoRecordings = snapshot.recordings
     .filter((item) => item.sentenceId === sentence.id)
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
@@ -1050,44 +1128,69 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
             ) : null}
             <View style={[styles.focusStage, { height: focusHeight }]}>
               <SentenceScrollView
-                key={sentence.id}
+                key={`${sentence.id}:${currentChunk?.start ?? "full"}`}
                 nestedScrollEnabled
                 style={styles.sentenceViewport}
                 contentContainerStyle={styles.sentenceViewportContent}
                 showsVerticalScrollIndicator={false}
               >
                 <View style={styles.mediaStage}>
+                  {chunks.length > 1 ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={showFullSentence ? "返回分段背诵" : "显示整句"}
+                      disabled={echoBusy || echoSession.state === "recording"}
+                      onPress={() => {
+                        stopPlayback();
+                        setRecordingExpanded(false);
+                        setShowFullSentence((value) => !value);
+                      }}
+                      style={styles.memorizationMode}
+                    >
+                      <Text style={styles.memorizationLabel}>
+                        {showFullSentence
+                          ? "整句 · 返回分段背诵"
+                          : `分段背诵 ${chunkIndex + 1}/${chunks.length} · 看整句`}
+                      </Text>
+                    </Pressable>
+                  ) : null}
                   <InteractiveSentence
-                    text={sentence.text}
-                    components={parseSentenceComponents(
-                      currentAnalysis?.sentenceComponents,
-                      sentence.text,
-                    )}
+                    text={currentChunk?.text ?? sentence.text}
+                    components={
+                      currentChunk
+                        ? sliceMemorizationRoles(sentenceRoles, currentChunk)
+                        : sentenceRoles
+                    }
                     dark={theme.mode === "dark"}
                     style={styles.wordTokenText}
                     onWordPress={(word) => void openWord(word)}
                   />
                   {showTranslation && sentence.translation ? (
-                    <Text style={styles.translation}>{sentence.translation}</Text>
+                    <Text style={styles.translation}>
+                      {currentChunk ? "整句译文： " : ""}
+                      {sentence.translation}
+                    </Text>
                   ) : null}
                 </View>
               </SentenceScrollView>
               <View style={styles.transport}>
                 <Pressable
-                  accessibilityLabel="上一句"
+                  accessibilityLabel={currentChunk ? "上一小段" : "上一句"}
                   accessibilityRole="button"
-                  disabled={sentenceIndex === 0 || echoBusy || echoSession.state === "recording"}
+                  disabled={atFirstStep || echoBusy || echoSession.state === "recording"}
                   onPress={() => selectAdjacent(-1)}
                   style={({ pressed }) => [
                     styles.transportButton,
-                    sentenceIndex === 0 && styles.disabled,
+                    atFirstStep && styles.disabled,
                     pressed && styles.pressed,
                   ]}
                 >
                   <SkipBack color={theme.colors.text} size={22} />
                 </Pressable>
                 <Pressable
-                  accessibilityLabel={playing ? "暂停" : "播放这一句"}
+                  accessibilityLabel={
+                    playing ? "暂停" : currentChunk ? "播放这一小段" : "播放这一句"
+                  }
                   accessibilityRole="button"
                   disabled={echoBusy || echoSession.state === "recording"}
                   onPress={() => void playSentence()}
@@ -1100,17 +1203,13 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
                   )}
                 </Pressable>
                 <Pressable
-                  accessibilityLabel="下一句"
+                  accessibilityLabel={currentChunk ? "下一小段" : "下一句"}
                   accessibilityRole="button"
-                  disabled={
-                    sentenceIndex === activeSentences.length - 1 ||
-                    echoBusy ||
-                    echoSession.state === "recording"
-                  }
+                  disabled={atLastStep || echoBusy || echoSession.state === "recording"}
                   onPress={() => selectAdjacent(1)}
                   style={({ pressed }) => [
                     styles.transportButton,
-                    sentenceIndex === activeSentences.length - 1 && styles.disabled,
+                    atLastStep && styles.disabled,
                     pressed && styles.pressed,
                   ]}
                 >
@@ -1122,7 +1221,13 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
                 accessibilityRole="button"
                 accessibilityLabel={recordingExpanded ? "收起录音" : "展开录音"}
                 accessibilityState={{ expanded: recordingExpanded }}
-                onPress={() => setRecordingExpanded((value) => !value)}
+                onPress={() => {
+                  if (currentChunk && !recordingExpanded) {
+                    stopPlayback();
+                    setShowFullSentence(true);
+                  }
+                  setRecordingExpanded((value) => !value);
+                }}
                 style={styles.recordingToggle}
               >
                 <Mic
@@ -1789,6 +1894,8 @@ function createStyles(theme: Theme) {
     focusStage: { paddingTop: 12, paddingBottom: 20 },
     sentenceViewport: { flex: 1, minHeight: 0 },
     sentenceViewportContent: { flexGrow: 1, justifyContent: "center", paddingVertical: 24 },
+    memorizationMode: { alignSelf: "flex-start", minHeight: 44, justifyContent: "center" },
+    memorizationLabel: { color: theme.colors.mutedText, fontSize: 13, fontWeight: "600" },
     recordingToggle: {
       alignSelf: "center",
       minWidth: 48,
