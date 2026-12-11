@@ -56,6 +56,44 @@ describe("short memorization units over original learning sentences", () => {
     expect(parts.map(({ text }) => text).join("")).toBe(long);
   });
 
+  it("does not cut dates, fixed connectors, phrasal verbs or spelled numbers in half", () => {
+    const examples = [
+      [
+        "I started using the watch on Friday, December 6, 2024, and it stopped working two days later.",
+        "Friday, December 6, 2024",
+      ],
+      [
+        "I tried to contact customer service several times in order to find out what had happened to my order.",
+        "in order to",
+      ],
+      [
+        "We have worked very hard to come up with a solution that takes into account the needs of local students.",
+        "come up with",
+      ],
+      [
+        "I paid more than one hundred and twenty dollars for the watch I ordered from the shop on Saturday.",
+        "one hundred and twenty",
+      ],
+    ] as const;
+    for (const [source, fixedPhrase] of examples) {
+      const chunks = splitMemorizationChunks(source);
+      expect(chunks.some(({ text }) => text.includes(fixedPhrase))).toBe(true);
+      expect(chunks.map(({ text }) => text).join("")).toBe(source);
+    }
+  });
+
+  it("uses the English cue even when a mixed source has a Chinese title", () => {
+    const mixed = createManualLearningResource({
+      id: "mixed",
+      title: "",
+      content: `实用英语。 ${purchase}`,
+      now: "2026-12-11",
+    });
+    expect(mixed.language).toBe("zh-CN");
+    expect(memorizationChunks(mixed, mixed.sentences[0]!)).toHaveLength(1);
+    expect(memorizationChunks(mixed, mixed.sentences[1]!)).toHaveLength(2);
+  });
+
   it("reads old resources immediately; restores the chunk cursor but never substitutes a stored cue ID", () => {
     const resource = createManualLearningResource({
       id: "already-imported",

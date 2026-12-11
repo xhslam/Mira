@@ -135,10 +135,7 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
     activeSentences.find((item) => item.id === snapshot.ui.selectedSentenceId) ??
     activeSentences[0] ??
     null;
-  const chunks = useMemo(
-    () => (resource && sentence ? memorizationChunks(resource, sentence) : []),
-    [resource, sentence],
-  );
+  const chunks = resource && sentence ? memorizationChunks(resource, sentence) : [];
   const [showFullSentence, setShowFullSentence] = useState(false);
   const chunkIndex = sentence
     ? resolveMemorizationChunk(chunks, sentence, snapshot.ui.memorizationCursor)

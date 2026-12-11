@@ -17,6 +17,9 @@ const TARGET_WORDS = 11;
 const CONNECTORS = new Set([
   "because",
   "although",
+  "since",
+  "until",
+  "if",
   "while",
   "whereas",
   "unless",
@@ -84,6 +87,16 @@ const WEAK_ENDS = new Set([
 ]);
 type Word = Readonly<{ start: number; end: number; lower: string }>;
 
+const PROTECTED_PHRASES =
+  /\b(?:in order to|as soon as|as a result of|for the purpose of|because of|due to|even though|so that|come up with|take(?:s|n)? into account|look(?:s|ed|ing)? after|a(?:n)? (?:[a-z]+-)?(?:hundred|thousand) and|(?:one|two|three|four|five|six|seven|eight|nine) (?:hundred|thousand) and (?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:-[a-z]+)?|(?:(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday),? )?(?:january|february|march|april|may|june|july|august|september|october|november|december) \d{1,2}(?:st|nd|rd|th)?(?:,? \d{4})?)\b/giu;
+
+function protectedRanges(text: string): readonly Readonly<{ start: number; end: number }>[] {
+  return Array.from(text.matchAll(PROTECTED_PHRASES), (it) => ({
+    start: it.index,
+    end: it.index + it[0].length,
+  }));
+}
+
 function boundaryCost(text: string, words: readonly Word[], index: number): number {
   const previous = words[index - 1]!;
   const next = words[index]!;
@@ -128,7 +141,14 @@ export function splitMemorizationChunks(source: string): readonly MemorizationCh
   }
   const count = words.length;
   if (count <= SHORT_SENTENCE_WORDS || /\p{Script=Han}/u.test(source)) return noSplit;
-  const candidates = words.map((_, index) => (index ? boundaryCost(text, words, index) : 0));
+  const protectedSpans = protectedRanges(text);
+  let spanIndex = 0;
+  const candidates = words.map((word, index) => {
+    while (protectedSpans[spanIndex] && protectedSpans[spanIndex]!.end <= word.start) spanIndex++;
+    const span = protectedSpans[spanIndex];
+    if (span && span.start < word.start && word.start < span.end) return Infinity;
+    return index ? boundaryCost(text, words, index) : 0;
+  });
   const costs = Array<number>(count + 1).fill(Infinity);
   const back = Array<number>(count + 1).fill(-1);
   costs[0] = 0;
@@ -161,13 +181,20 @@ export function splitMemorizationChunks(source: string): readonly MemorizationCh
 }
 
 export function memorizationChunks(resource: LearningResource, sentence: LearningSentence) {
+  // Manual source inference labels the whole note Chinese if its title or a
+  // neighboring cue contains Han. Allow unambiguously English cues there too.
+  const englishCue =
+    /^en(?:glish|[-_]|$)/iu.test(resource.language) ||
+    (/^zh(?:[-_]|$)/iu.test(resource.language) &&
+      (sentence.text.match(/\b(?:the|and|you|your|that|this|were|have|without|from)\b/giu) ?? [])
+        .length >= 3);
   if (
     (resource.mediaKind !== undefined && resource.mediaKind !== "text") ||
     resource.mediaUri ||
     sentence.sourceAudioUri ||
     sentence.startMs !== null ||
     sentence.endMs !== null ||
-    !/^en(?:glish|[-_]|$)/iu.test(resource.language)
+    !englishCue
   )
     return [{ start: 0, end: sentence.text.length, text: sentence.text }];
   return splitMemorizationChunks(sentence.text);
