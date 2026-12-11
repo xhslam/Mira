@@ -115,7 +115,7 @@ describe("SQLite AI store", () => {
       for (const [conversationId, content] of [
         [first, "Older message"],
         [first, reply],
-        [first, "  "],
+        [first, "  \n\t"],
         [other, "Different workspace"],
       ] as const) {
         await store.upsertMessage({
@@ -149,6 +149,27 @@ describe("SQLite AI store", () => {
       });
       expect((await store.listConversations(workspace, "history"))[1]?.preview).toBe(
         literalUserText,
+      );
+      const longLinkId = randomUUID() as AiMessageId;
+      await store.upsertMessage({
+        id: longLinkId,
+        conversationId: first,
+        role: "assistant",
+        status: "completed",
+        content: "[一键查看](https://example.com/" + "q".repeat(7000) + ")",
+        createdAt: "2026-08-01T00:00:03.000Z",
+      });
+      expect((await store.listConversations(workspace, "history"))[1]?.preview).toBe("一键查看");
+      await store.upsertMessage({
+        id: longLinkId,
+        conversationId: first,
+        role: "assistant",
+        status: "completed",
+        content: "<div>附件</div>",
+        createdAt: "2026-08-01T00:00:03.000Z",
+      });
+      expect((await store.listConversations(workspace, "history"))[1]?.preview).toBe(
+        "查看完整回复",
       );
     } finally {
       database.close();
