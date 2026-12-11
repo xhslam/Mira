@@ -22,6 +22,7 @@ import {
 import type { AppServices } from "./app-services";
 import { useTheme, type Theme } from "./theme";
 import { EnglishCoachScreen } from "./english-coach-screen";
+import { SpeakingPracticeScreen } from "./speaking-practice-screen";
 import { MiraSheet } from "./mira-controls";
 import { createExpoLearningStore } from "../learning/expo-learning-store";
 import { seedLearningSnapshot } from "../learning/learning-seed";
@@ -77,6 +78,7 @@ export function LearningScreen({
     latestSnapshot.current = next;
     setSnapshot(next);
   }
+  const [legacyCoach, setLegacyCoach] = useState(false);
   const [lastMainSection, setLastMainSection] = useState<LearningMainSection>("home");
 
   useEffect(() => {
@@ -205,6 +207,7 @@ export function LearningScreen({
   ) {
     if (!snapshot || (section === next && importIntent === undefined)) return;
     await guardLearningNavigation(async (current) => {
+      if (next !== "english-coach") setLegacyCoach(false);
       if (isLearningMainSection(next)) setLastMainSection(next);
       else if (isLearningMainSection(section)) setLastMainSection(section);
       await update(
@@ -269,6 +272,17 @@ export function LearningScreen({
     void update(openLearningResource(snapshotForOpen, resource.id));
   }
   if (section === "english-coach") {
+    if (!legacyCoach) {
+      return withBottomNavigation(
+        <SpeakingPracticeScreen
+          services={services}
+          settings={activeSnapshot.settings}
+          leaveGuardRef={leaveGuardRef}
+          onClose={() => void openFooterSection(lastMainSection)}
+          onLegacy={() => void guardLearningNavigation(() => setLegacyCoach(true))}
+        />,
+      );
+    }
     return withBottomNavigation(
       <EnglishCoachScreen
         services={services}
@@ -279,8 +293,11 @@ export function LearningScreen({
           await store.save(next);
           publishSnapshot(next);
         }}
-        onClose={() => openFooterSection(lastMainSection)}
-        onOpenPractice={() => setLastMainSection("home")}
+        onClose={() => guardLearningNavigation(() => setLegacyCoach(false))}
+        onOpenPractice={() => {
+          setLegacyCoach(false);
+          setLastMainSection("home");
+        }}
       />,
     );
   }
