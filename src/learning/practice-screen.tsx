@@ -78,9 +78,10 @@ import {
   parseSentenceComponents,
   SENTENCE_ROLE_COLORS,
   SENTENCE_ROLE_LABELS,
-  type SentenceComponent,
 } from "./domain/analysis/sentence-components";
 import { collectLearningResponse } from "./learning-ai";
+import { InteractiveSentence } from "./presentation/transcript/interactive-sentence";
+import { normalizeEnglishWordSeparators } from "./domain/analysis/sentence-spacing";
 
 type Props = Readonly<{
   services: AppServices;
@@ -346,7 +347,7 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
       return;
     }
     setIsSpeaking(true);
-    Speech.speak(sentence.text, {
+    Speech.speak(normalizeEnglishWordSeparators(sentence.text), {
       ...(resource.language.toLowerCase().startsWith("en") ? { language: "en-US" } : {}),
       rate: 0.9,
       onDone: () => {
@@ -1062,8 +1063,8 @@ export function PracticeScreen({ services, snapshot, onChange, theme }: Props) {
                       currentAnalysis?.sentenceComponents,
                       sentence.text,
                     )}
-                    theme={theme}
-                    styles={styles}
+                    dark={theme.mode === "dark"}
+                    style={styles.wordTokenText}
                     onWordPress={(word) => void openWord(word)}
                   />
                   {showTranslation && sentence.translation ? (
@@ -1688,7 +1689,9 @@ function ImmersiveListening({
         </View>
         <View style={styles.immersiveBody}>
           {revealed ? (
-            <Text style={styles.immersiveSentence}>{sentence.text}</Text>
+            <Text style={styles.immersiveSentence}>
+              {normalizeEnglishWordSeparators(sentence.text)}
+            </Text>
           ) : (
             <Pressable
               accessibilityLabel="按住或点击显示字幕"
@@ -1753,49 +1756,6 @@ function ImmersiveListening({
         </Pressable>
       </SafeAreaView>
     </Modal>
-  );
-}
-
-function InteractiveSentence({
-  text,
-  components,
-  theme,
-  styles,
-  onWordPress,
-}: Readonly<{
-  text: string;
-  components: readonly SentenceComponent[];
-  theme: Theme;
-  styles: ReturnType<typeof createStyles>;
-  onWordPress: (word: string) => void;
-}>) {
-  const spans = components.length ? components : [{ text, role: "other" as const }];
-  return (
-    <Text style={styles.wordTokenText}>
-      {spans.map((span, index) => (
-        <Text
-          key={index}
-          style={
-            components.length && span.role !== "other"
-              ? { color: SENTENCE_ROLE_COLORS[span.role][theme.mode === "dark" ? 1 : 0] }
-              : undefined
-          }
-        >
-          {(span.text.match(/[A-Za-z]+(?:['’-][A-Za-z]+)*|[^A-Za-z]+/gu) ?? [span.text]).map(
-            (piece, wordIndex) => (
-              <Text
-                key={wordIndex}
-                {...(/^[A-Za-z]/u.test(piece)
-                  ? { onPress: () => onWordPress(piece), accessibilityRole: "button" as const }
-                  : {})}
-              >
-                {piece}
-              </Text>
-            ),
-          )}
-        </Text>
-      ))}
-    </Text>
   );
 }
 

@@ -12,6 +12,11 @@ const transcript = readFileSync(
   "utf8",
 );
 
+const inlineSentence = readFileSync(
+  resolve(__dirname, "../../../src/learning/presentation/transcript/interactive-sentence.tsx"),
+  "utf8",
+);
+
 describe("focused sentence practice", () => {
   it("constrains the reading viewport independently of the transport", () => {
     expect(source).toContain("setFocusHeight(event.nativeEvent.layout.height)");
@@ -68,7 +73,8 @@ describe("focused sentence practice", () => {
   it("uses exact-source role annotations without changing the sentence", () => {
     expect(source).toContain("parseStructuredSentenceAnalysis(content, sentence.text)");
     expect(source).toContain("currentAnalysis?.sentenceComponents");
-    expect(source).toContain("SENTENCE_ROLE_COLORS[span.role]");
-    expect(source).toContain('span.role !== "other"');
+    expect(source).toContain("<InteractiveSentence");
+    expect(inlineSentence).toContain("SENTENCE_ROLE_COLORS[span.role]");
+    expect(inlineSentence).toContain('span.role === "other" ? undefined');
   });
 });
