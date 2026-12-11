@@ -382,6 +382,11 @@ export function deleteLearningResource(
   return Object.freeze({
     ...snapshot,
     resources: Object.freeze(snapshot.resources.filter((item) => item.id !== resourceId)),
+    sentenceSpacingRepairs: Object.freeze(
+      (snapshot.sentenceSpacingRepairs ?? []).filter(
+        (repair) => repair.resourceId !== resourceId && !removedSentenceIds.has(repair.sentenceId),
+      ),
+    ),
     recordings: Object.freeze(
       snapshot.recordings.filter((recording) => !removedSentenceIds.has(recording.sentenceId)),
     ),

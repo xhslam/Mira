@@ -256,6 +256,7 @@ export function adjacentMemorizationStep(
   index: number,
   offset: -1 | 1,
   showFullSentence: boolean,
+  present: (cue: LearningSentence) => LearningSentence = (cue) => cue,
 ): Readonly<{ sentence: LearningSentence; chunk: MemorizationChunk | null }> | null {
   const localChunk = !showFullSentence && chunks.length > 1 ? chunks[index + offset] : undefined;
   if (localChunk) return { sentence, chunk: localChunk };
@@ -263,7 +264,7 @@ export function adjacentMemorizationStep(
   if (current < 0) return null;
   const next = sentences[current + offset];
   if (!next) return null;
-  const nextChunks = memorizationChunks(resource, next);
+  const nextChunks = memorizationChunks(resource, present(next));
   const chunk =
     nextChunks.length > 1
       ? (nextChunks[!showFullSentence && offset < 0 ? nextChunks.length - 1 : 0] ?? null)

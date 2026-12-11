@@ -41,6 +41,22 @@ describe("learning library visual hierarchy", () => {
     expect(source).toContain("设备中的原始文件不会被删除");
   });
 
+  it("uses the selected footer tab as the library title and keeps Android Back", () => {
+    const source = readSource("src/app/learning-screen.tsx");
+    const identityStart = source.indexOf('{section !== "library" ? (');
+    const actionsStart = source.indexOf("<View style={styles.headerActions}>", identityStart);
+    const identity = source.slice(identityStart, actionsStart);
+
+    expect(identityStart).toBeGreaterThan(-1);
+    expect(actionsStart).toBeGreaterThan(identityStart);
+    expect(identity).toContain("<View style={styles.headerIdentity}>");
+    expect(identity).toContain("onPress={returnFromHeader}");
+    expect(identity).not.toContain('"资料库"');
+    expect(source).toContain('section === "library" && styles.libraryToolbar');
+    expect(source).toMatch(/const canReturnFromHeader =\s*section === "library"/);
+    expect(source).toContain("useAndroidBack(canReturnFromHeader, returnFromHeader)");
+  });
+
   it("keeps library actions focused and the learning navigation compact", () => {
     const learningScreen = readSource("src/app/learning-screen.tsx");
     const navigation = readSource("src/app/primary-navigation.tsx");

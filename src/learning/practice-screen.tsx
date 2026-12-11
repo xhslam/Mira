@@ -83,6 +83,15 @@ import { collectLearningResponse } from "./learning-ai";
 import { InteractiveSentence } from "./presentation/transcript/interactive-sentence";
 import { normalizeEnglishWordSeparators } from "./domain/analysis/sentence-spacing";
 import {
+  canRepairSentenceSpacing,
+  createSentenceSpacingRepair,
+  projectCorrectedSpacingRoles,
+  rebaseSpacingAnchor,
+  replaceSentenceSpacingRepair,
+  sentenceWithCorrectedSpacing,
+} from "./domain/analysis/sentence-spacing-repair";
+import { SentenceSpacingSheet } from "./presentation/transcript/sentence-spacing-sheet";
+import {
   adjacentMemorizationStep,
   memorizationChunks,
   memorizationCursor,
@@ -138,10 +147,17 @@ export function PracticeScreen({ services, snapshot, onChange, theme, leaveGuard
     activeSentences.find((item) => item.id === snapshot.ui.selectedSentenceId) ??
     activeSentences[0] ??
     null;
-  const chunks = resource && sentence ? memorizationChunks(resource, sentence) : [];
+  function presentCue(cue: LearningSentence) {
+    return resource
+      ? sentenceWithCorrectedSpacing(resource, cue, snapshot.sentenceSpacingRepairs ?? [])
+      : cue;
+  }
+  const practiceSentence = sentence ? presentCue(sentence) : null;
+  const chunks = resource && practiceSentence ? memorizationChunks(resource, practiceSentence) : [];
+  const [spacingSheet, setSpacingSheet] = useState<LearningSentence | null>(null);
   const [showFullSentence, setShowFullSentence] = useState(false);
-  const chunkIndex = sentence
-    ? resolveMemorizationChunk(chunks, sentence, snapshot.ui.memorizationCursor)
+  const chunkIndex = practiceSentence
+    ? resolveMemorizationChunk(chunks, practiceSentence, snapshot.ui.memorizationCursor)
     : 0;
   const heardChunksRef = useRef({ sentenceId: "", signature: "", starts: new Set<number>() });
   const player = useAudioPlayer(null);
@@ -304,13 +320,14 @@ export function PracticeScreen({ services, snapshot, onChange, theme, leaveGuard
         sentence: target,
         positionMs: target.startMs ?? 0,
       });
-      if (memorizationChunks(resource, target).length > 1) {
+      const displayTarget = presentCue(target);
+      if (memorizationChunks(resource, displayTarget).length > 1) {
         persist(
           Object.freeze({
             ...withPosition,
             ui: Object.freeze({
               ...withPosition.ui,
-              memorizationCursor: memorizationCursor(target, chunkStart),
+              memorizationCursor: memorizationCursor(displayTarget, chunkStart),
             }),
           }),
         );
@@ -347,6 +364,7 @@ export function PracticeScreen({ services, snapshot, onChange, theme, leaveGuard
     if (
       !resource ||
       !sentence ||
+      !practiceSentence ||
       !isMountedRef.current ||
       echoBusyRef.current ||
       echoRecordingRef.current
@@ -383,41 +401,44 @@ export function PracticeScreen({ services, snapshot, onChange, theme, leaveGuard
       return;
     }
     setIsSpeaking(true);
-    Speech.speak(normalizeEnglishWordSeparators(currentChunk?.text ?? sentence.text).trim(), {
-      ...(resource.language.toLowerCase().startsWith("en") ? { language: "en-US" } : {}),
-      rate: 0.9,
-      onDone: () => {
-        if (!isMountedRef.current || playbackIdRef.current !== playbackId) return;
-        setIsSpeaking(false);
-        if (!currentChunk) {
-          markListened(resource, sentence, sentence.endMs ?? sentence.startMs ?? 0);
-          return;
-        }
-        const cursor = memorizationCursor(sentence, currentChunk.start);
-        if (
-          heardChunksRef.current.sentenceId !== sentence.id ||
-          heardChunksRef.current.signature !== cursor.signature
-        ) {
-          heardChunksRef.current = {
-            sentenceId: sentence.id,
-            signature: cursor.signature,
-            starts: new Set(),
-          };
-        }
-        heardChunksRef.current.starts.add(currentChunk.start);
-        if (chunks.every(({ start }) => heardChunksRef.current.starts.has(start))) {
-          markListened(resource, sentence, 0);
-        }
+    Speech.speak(
+      normalizeEnglishWordSeparators(currentChunk?.text ?? practiceSentence.text).trim(),
+      {
+        ...(resource.language.toLowerCase().startsWith("en") ? { language: "en-US" } : {}),
+        rate: 0.9,
+        onDone: () => {
+          if (!isMountedRef.current || playbackIdRef.current !== playbackId) return;
+          setIsSpeaking(false);
+          if (!currentChunk) {
+            markListened(resource, sentence, sentence.endMs ?? sentence.startMs ?? 0);
+            return;
+          }
+          const cursor = memorizationCursor(practiceSentence, currentChunk.start);
+          if (
+            heardChunksRef.current.sentenceId !== sentence.id ||
+            heardChunksRef.current.signature !== cursor.signature
+          ) {
+            heardChunksRef.current = {
+              sentenceId: sentence.id,
+              signature: cursor.signature,
+              starts: new Set(),
+            };
+          }
+          heardChunksRef.current.starts.add(currentChunk.start);
+          if (chunks.every(({ start }) => heardChunksRef.current.starts.has(start))) {
+            markListened(resource, sentence, 0);
+          }
+        },
+        onStopped: () => {
+          if (isMountedRef.current && playbackIdRef.current === playbackId) setIsSpeaking(false);
+        },
+        onError: () => {
+          if (!isMountedRef.current || playbackIdRef.current !== playbackId) return;
+          setIsSpeaking(false);
+          setNotice("系统朗读暂时不可用，请检查设备语音设置后重试。");
+        },
       },
-      onStopped: () => {
-        if (isMountedRef.current && playbackIdRef.current === playbackId) setIsSpeaking(false);
-      },
-      onError: () => {
-        if (!isMountedRef.current || playbackIdRef.current !== playbackId) return;
-        setIsSpeaking(false);
-        setNotice("系统朗读暂时不可用，请检查设备语音设置后重试。");
-      },
-    });
+    );
   }
 
   function markListened(
@@ -956,7 +977,7 @@ export function PracticeScreen({ services, snapshot, onChange, theme, leaveGuard
   }
 
   function selectAdjacent(offset: -1 | 1) {
-    if (!resource || !sentence) return;
+    if (!resource || !sentence || !practiceSentence) return;
     if (echoBusyRef.current || echoRecordingRef.current) return;
     const step = adjacentMemorizationStep(
       resource,
@@ -966,6 +987,7 @@ export function PracticeScreen({ services, snapshot, onChange, theme, leaveGuard
       chunkIndex,
       offset,
       fullNavigation,
+      presentCue,
     );
     if (!step) return;
     if (step.sentence.id === sentence.id && step.chunk) {
@@ -978,13 +1000,61 @@ export function PracticeScreen({ services, snapshot, onChange, theme, leaveGuard
             ...snapshot.ui,
             selectedResourceId: resource.id,
             selectedSentenceId: sentence.id,
-            memorizationCursor: memorizationCursor(sentence, step.chunk.start),
+            memorizationCursor: memorizationCursor(practiceSentence, step.chunk.start),
           }),
         }),
       );
       return;
     }
     selectSentence(step.sentence.id, true, step.chunk?.start ?? 0);
+  }
+
+  function applySpacingEdit(edited: string | null) {
+    if (!spacingSheet || echoBusyRef.current || echoRecordingRef.current) return;
+    const latest = snapshotRef.current;
+    const currentResource = latest.resources.find(({ id }) => id === spacingSheet.resourceId);
+    const cue = currentResource
+      ? learningPassage(latest, currentResource).sentences.find(({ id }) => id === spacingSheet.id)
+      : undefined;
+    if (
+      !currentResource ||
+      !cue ||
+      cue.text !== spacingSheet.text ||
+      !canRepairSentenceSpacing(currentResource, cue)
+    ) {
+      setSpacingSheet(null);
+      setNotice("原句已变化，请重新打开再修正。");
+      return;
+    }
+    const repair =
+      edited === null ? null : createSentenceSpacingRepair(currentResource, cue, edited);
+    if (edited !== null && !repair) return;
+    const sentenceSpacingRepairs = replaceSentenceSpacingRepair(
+      latest.sentenceSpacingRepairs ?? [],
+      cue,
+      repair,
+    );
+    stopPlayback();
+    setSpacingSheet(null);
+    const displayedAfter = repair ? { ...cue, text: repair.text } : cue;
+    const anchor =
+      currentChunk && practiceSentence?.id === cue.id
+        ? rebaseSpacingAnchor(practiceSentence.text, displayedAfter.text, currentChunk.start)
+        : 0;
+    const containing = memorizationChunks(currentResource, displayedAfter).find(
+      ({ start, end }) => start <= anchor && anchor < end,
+    );
+    persist(
+      Object.freeze({
+        ...latest,
+        sentenceSpacingRepairs,
+        ui: Object.freeze({
+          ...latest.ui,
+          memorizationCursor: memorizationCursor(displayedAfter, containing?.start ?? 0),
+        }),
+      }),
+    );
+    setNotice(edited === null ? "已恢复原句的显示。" : "已保存空格修正，可随时恢复原文。");
   }
 
   async function generateMissingTranslations() {
@@ -1026,7 +1096,7 @@ export function PracticeScreen({ services, snapshot, onChange, theme, leaveGuard
     }
   }
 
-  if (!resource || !sentence) {
+  if (!resource || !sentence || !practiceSentence) {
     return (
       <View style={styles.empty}>
         <Headphones color={theme.colors.accent} size={34} />
@@ -1096,7 +1166,11 @@ export function PracticeScreen({ services, snapshot, onChange, theme, leaveGuard
         item.sourceHash === fingerprintText(sentence.text) &&
         item.state === "ready",
     ) ?? null;
-  const sentenceRoles = parseSentenceComponents(currentAnalysis?.sentenceComponents, sentence.text);
+  const rawRoles = parseSentenceComponents(currentAnalysis?.sentenceComponents, sentence.text);
+  const sentenceRoles =
+    practiceSentence === sentence
+      ? rawRoles
+      : projectCorrectedSpacingRoles(rawRoles, practiceSentence.text);
   const echoRecordings = snapshot.recordings
     .filter((item) => item.sentenceId === sentence.id)
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
@@ -1162,7 +1236,7 @@ export function PracticeScreen({ services, snapshot, onChange, theme, leaveGuard
                     </Pressable>
                   ) : null}
                   <InteractiveSentence
-                    text={currentChunk?.text ?? sentence.text}
+                    text={currentChunk?.text ?? practiceSentence.text}
                     components={
                       currentChunk
                         ? sliceMemorizationRoles(sentenceRoles, currentChunk)
@@ -1491,6 +1565,19 @@ export function PracticeScreen({ services, snapshot, onChange, theme, leaveGuard
             </View>
             {toolsExpanded ? (
               <View style={styles.utilityBar}>
+                {canRepairSentenceSpacing(resource, sentence) ? (
+                  <ToolButton
+                    label="修正词间空格"
+                    icon={Check}
+                    onPress={() => {
+                      if (echoBusyRef.current || echoRecordingRef.current) return;
+                      stopPlayback();
+                      setSpacingSheet(sentence);
+                    }}
+                    styles={styles}
+                    theme={theme}
+                  />
+                ) : null}
                 <ToolButton
                   label="单句循环"
                   selected={repeat}
@@ -1547,11 +1634,22 @@ export function PracticeScreen({ services, snapshot, onChange, theme, leaveGuard
         onCuePress={selectTranscriptCue}
         theme={theme}
       />
+      {spacingSheet ? (
+        <SentenceSpacingSheet
+          key={spacingSheet.id}
+          source={spacingSheet.text}
+          initial={presentCue(spacingSheet).text}
+          theme={theme}
+          onClose={() => setSpacingSheet(null)}
+          onApply={applySpacingEdit}
+          onUndo={() => applySpacingEdit(null)}
+        />
+      ) : null}
       <ImmersiveListening
         key={`${sentence.id}-${immersive ? "open" : "closed"}`}
         visible={immersive}
         playing={playing}
-        sentence={sentence}
+        sentence={practiceSentence}
         onClose={() => setImmersive(false)}
         onNext={() => selectAdjacent(1)}
         onPlay={() => void playSentence()}

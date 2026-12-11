@@ -1,3 +1,7 @@
+import {
+  normalizeSentenceSpacingRepairs,
+  type SentenceSpacingRepair,
+} from "./domain/analysis/sentence-spacing-repair";
 import type { MemorizationCursor } from "./domain/analysis/memorization-chunks";
 import type { SentenceComponent } from "./domain/analysis/sentence-components";
 import type {
@@ -301,6 +305,7 @@ export type LearningSnapshot = Readonly<{
   version: 5;
   resources: readonly LearningResource[];
   recordings: readonly LearningRecording[];
+  sentenceSpacingRepairs?: readonly SentenceSpacingRepair[];
   practice: readonly PracticeProgress[];
   vocabulary: readonly VocabularyCard[];
   assessments: readonly PronunciationAssessment[];
@@ -407,6 +412,7 @@ export function normalizeLearningSnapshot(value: unknown): LearningSnapshot {
     version: 5,
     resources: Object.freeze(candidate.resources ?? []),
     recordings: Object.freeze(candidate.recordings ?? []),
+    sentenceSpacingRepairs: normalizeSentenceSpacingRepairs(candidate.sentenceSpacingRepairs),
     practice: Object.freeze(candidate.practice ?? []),
     vocabulary: Object.freeze(candidate.vocabulary ?? []),
     assessments: Object.freeze(candidate.assessments ?? []),

@@ -518,12 +518,13 @@ export function EnglishCoachScreen({
       keyboardVerticalOffset={86}
       style={styles.screen}
     >
-      <View style={styles.header}>
-        <Text accessibilityRole="header" style={styles.headerTitle}>
-          英语陪练
-        </Text>
-      </View>
-
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => void returnToLearning()}
+        style={styles.legacyExit}
+      >
+        <Text style={styles.legacyExitText}>雅思与面试练习</Text>
+      </Pressable>
       {notice ? (
         <Pressable accessibilityRole="button" onPress={() => setNotice(null)} style={styles.notice}>
           <CircleAlert color={theme.colors.warning} size={18} />
@@ -872,13 +873,13 @@ export function EnglishCoachScreen({
 function createStyles(theme: Theme) {
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: theme.colors.background },
-    header: {
-      minHeight: 64,
-      paddingHorizontal: 24,
-      alignItems: "flex-start",
+    legacyExit: {
+      minHeight: 44,
+      alignSelf: "flex-start",
       justifyContent: "center",
+      paddingHorizontal: 24,
     },
-    headerTitle: { color: theme.colors.text, fontSize: 29, fontWeight: "700" },
+    legacyExitText: { color: theme.colors.accent, fontSize: 14, fontWeight: "600" },
     notice: {
       marginHorizontal: 16,
       marginTop: 12,
