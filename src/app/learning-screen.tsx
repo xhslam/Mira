@@ -57,7 +57,10 @@ export function LearningScreen({
   renderBottomNavigation,
 }: Readonly<{
   services: AppServices;
-  renderBottomNavigation: (actions?: ReactNode) => ReactNode;
+  renderBottomNavigation: (
+    actions: ReactNode,
+    requestExit: (leave: () => void) => void,
+  ) => ReactNode;
 }>) {
   const theme = useTheme();
   const styles = createStyles(theme);
@@ -132,6 +135,7 @@ export function LearningScreen({
             }}
             onOpenCoach={() => void openFooterSection("english-coach")}
           />,
+          requestAppExit,
         )}
         {snapshot ? (
           <LearningImportSheet
@@ -200,6 +204,39 @@ export function LearningScreen({
     importIntent?: LearningSnapshot["ui"]["importIntent"],
   ) {
     if (!snapshot || (section === next && importIntent === undefined)) return;
+    await guardLearningNavigation(async (current) => {
+      if (isLearningMainSection(next)) setLastMainSection(next);
+      else if (isLearningMainSection(section)) setLastMainSection(section);
+      await update(
+        Object.freeze({
+          ...current,
+          ui: Object.freeze({
+            ...current.ui,
+            section: next,
+            ...(importIntent !== undefined || next === "url-import"
+              ? { importIntent: importIntent ?? null }
+              : {}),
+          }),
+        }),
+      );
+    });
+  }
+
+  function requestAppExit(leave: () => void) {
+    // A broken/missing store must never trap the user on the loading screen.
+    if (!snapshot) {
+      leave();
+      return;
+    }
+    void guardLearningNavigation(() => {
+      latestSnapshot.current = null;
+      leave();
+    });
+  }
+
+  async function guardLearningNavigation(
+    commit: (current: LearningSnapshot) => void | Promise<void>,
+  ) {
     const requiresGuard =
       section === "english-coach" ||
       section === "craft" ||
@@ -212,22 +249,7 @@ export function LearningScreen({
         ownsRoute: (state) => resolveLearningSurface(state.ui.section) === section,
         // Fail closed if the child has not yet installed its guard.
         allow: () => (requiresGuard ? (leaveGuardRef.current?.() ?? false) : true),
-        commit: async (current) => {
-          if (isLearningMainSection(next)) setLastMainSection(next);
-          else if (isLearningMainSection(section)) setLastMainSection(section);
-          await update(
-            Object.freeze({
-              ...current,
-              ui: Object.freeze({
-                ...current.ui,
-                section: next,
-                ...(importIntent !== undefined || next === "url-import"
-                  ? { importIntent: importIntent ?? null }
-                  : {}),
-              }),
-            }),
-          );
-        },
+        commit,
       });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "暂时无法切换学习页面。");
