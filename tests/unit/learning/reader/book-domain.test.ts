@@ -3,6 +3,8 @@ import { zipSync, unzipSync, strToU8 } from "fflate";
 import { readEpub } from "../../../../src/learning/reader/epub";
 import {
   activeReadingDelta,
+  copyVerifiedBook,
+  bookPageInsertBatches,
   progressPercent,
   reflowPdf,
   paginateBlocks,
@@ -114,4 +116,58 @@ describe("reader adversarial documents and clocks", () => {
       expect(activeReadingDelta(90000, 90000 + delta, 80000, false)).toBe(0);
     }
   });
+});
+
+it("does not parse an EPUB or PDF before the asynchronous native copy resolves", async () => {
+  for (const bytes of [1, 6270, 120805]) {
+    let resolveCopy!: () => void;
+    const file = { exists: false, size: 0 };
+    let finished = false;
+    const promise = copyVerifiedBook(
+      {
+        size: bytes,
+        copy: async () =>
+          new Promise<void>((resolve) => {
+            resolveCopy = () => {
+              file.exists = true;
+              file.size = bytes;
+              resolve();
+            };
+          }),
+      },
+      file,
+    ).then(() => {
+      finished = true;
+    });
+    await Promise.resolve();
+    expect(finished).toBe(false);
+    resolveCopy();
+    await promise;
+    expect(finished).toBe(true);
+    await expect(
+      copyVerifiedBook({ size: bytes, copy: async () => {} }, { exists: true, size: bytes - 1 }),
+    ).rejects.toThrow(/校验/);
+  }
+});
+
+it("batch insert equals the serial page projection for every boundary size and binds all values", () => {
+  for (const count of [0, 1, 2, 99, 100, 101, 199, 200, 201, 1000]) {
+    const pages = Array.from({ length: count }, (_, i) => ({
+      title: "章" + i,
+      blocks: [{ kind: "text" as const, text: "quote'; -- " + i, heading: false }],
+      source: "epub" as const,
+    }));
+    const batches = Array.from(bookPageInsertBatches("book-id", pages));
+    expect(batches.length).toBe(Math.ceil(count / 100));
+    const entries = batches.flatMap((batch) => {
+      expect(batch.params.length).toBeLessThanOrEqual(300);
+      expect(batch.sql.match(/\?/g)?.length).toBe(batch.params.length);
+      expect(batch.sql).not.toContain("quote");
+      const out: unknown[] = [];
+      for (let i = 0; i < batch.params.length; i += 3)
+        out.push([batch.params[i], batch.params[i + 1], JSON.parse(String(batch.params[i + 2]))]);
+      return out;
+    });
+    expect(entries).toEqual(pages.map((page, i) => ["book-id", i, page]));
+  }
 });

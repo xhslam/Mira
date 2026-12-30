@@ -5,6 +5,8 @@ import { requirePdfReader } from "mira-book-reader";
 import { readEpub } from "./epub";
 import {
   clampFraction,
+  copyVerifiedBook,
+  bookPageInsertBatches,
   defaultReaderSettings,
   normalizeReaderSettings,
   reflowPdf,
@@ -129,8 +131,7 @@ export async function importBook(asset: PickedFile): Promise<Book> {
   folder.create({ intermediates: true, idempotent: false });
   const file = sourceFile({ id, format: ext });
   try {
-    await source.copy(file);
-    if (!file.exists || file.size !== source.size) throw new Error("电子书副本校验失败。");
+    await copyVerifiedBook(source, file);
     let title = asset.name.replace(/\.[^.]+$/u, "");
     let author = "";
     let pageCount: number;
@@ -173,13 +174,9 @@ export async function importBook(asset: PickedFile): Promise<Book> {
           book.activeMs,
           book.updatedAt,
         );
-        for (let page = 0; page < pages.length; page++)
-          await tx.runAsync(
-            "INSERT INTO book_pages VALUES(?,?,?)",
-            id,
-            page,
-            JSON.stringify(pages[page]),
-          );
+        for (const batch of bookPageInsertBatches(id, pages)) {
+          await tx.runAsync(batch.sql, ...batch.params);
+        }
       });
     });
     return book;

@@ -131,3 +131,32 @@ export function paginateBlocks(blocks: readonly ReaderBlock[], title: string): R
   flush();
   return result;
 }
+
+/** A parser cannot see a partial asynchronous file copy. */
+export async function copyVerifiedBook<
+  T extends { readonly exists: boolean; readonly size: number | null },
+>(
+  source: { readonly size: number | null; copy(destination: T): Promise<void> },
+  destination: T,
+): Promise<void> {
+  const expected = source.size;
+  if (expected === null || !Number.isSafeInteger(expected) || expected <= 0)
+    throw new Error("电子书原文件大小无效。");
+  await source.copy(destination);
+  if (!destination.exists || destination.size !== expected) throw new Error("电子书副本校验失败。");
+}
+
+/** At most 300 bound parameters, kept under SQLite's lowest common variable limit. */
+export function* bookPageInsertBatches(bookId: string, pages: readonly ReaderPage[]) {
+  for (let offset = 0; offset < pages.length; offset += 100) {
+    const batch = pages.slice(offset, offset + 100);
+    const params: (number | string)[] = [];
+    batch.forEach((page, index) => params.push(bookId, offset + index, JSON.stringify(page)));
+    yield {
+      sql:
+        "INSERT INTO book_pages(bookId,page,content) VALUES " +
+        batch.map(() => "(?,?,?)").join(","),
+      params,
+    };
+  }
+}

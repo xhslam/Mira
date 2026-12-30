@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -52,7 +52,7 @@ export function BookShelf({
   const [error, setError] = useState("");
   const running = useRef(false);
   const epoch = useRef(0);
-  function refresh(clearError = true) {
+  const refresh = useCallback((clearError = true) => {
     const token = ++epoch.current;
     setLoading(true);
     if (clearError) setError("");
@@ -77,15 +77,21 @@ export function BookShelf({
       .finally(() => {
         if (token === epoch.current) setLoading(false);
       });
-  }
+  }, []);
+  const invalidateRefresh = useCallback(() => {
+    epoch.current++;
+  }, []);
   useEffect(() => {
-    if (visible && !selected) {
-      refresh();
-    } else if (!visible) {
-      epoch.current++;
-      setSelected(null);
-    }
-  }, [visible, selected?.id]);
+    let active = true;
+    if (visible && !selected)
+      void Promise.resolve().then(() => {
+        if (active) refresh();
+      });
+    return () => {
+      active = false;
+      invalidateRefresh();
+    };
+  }, [visible, selected, refresh, invalidateRefresh]);
   function back() {
     if (running.current) return;
     if (selected) {

@@ -15,6 +15,7 @@ registerHooks({
     );
   },
 });
+const collapsed = process.argv.includes("--collapsed");
 const modulePath = "src/app/note-file-management.ts";
 const before = await import(pathToFileURL(path.resolve(process.argv[2], modulePath)));
 const after = await import(pathToFileURL(path.resolve(import.meta.dirname, "..", modulePath)));
@@ -38,15 +39,17 @@ function fixture(notes, chapters) {
 function baseline(entries) {
   const noteCount = entries.filter(before.isNoteFileEntry).length;
   const folders = before.noteFolderSummaries(entries);
-  return {
-    noteCount,
-    folders,
-    files: folders.map(({ path }) => before.noteFilesInFolder(entries, path)),
-  };
+  // The old GlobalSidebar calls noteFilesInFolder even for collapsed folders.
+  const all = folders.map(({ path }) => before.noteFilesInFolder(entries, path));
+  return { noteCount, folders, files: collapsed ? all.slice(0, 3) : all };
 }
 function candidate(entries) {
   const { noteCount, folders, filesInFolder } = after.createSidebarNoteIndex(entries);
-  return { noteCount, folders, files: folders.map(({ path }) => filesInFolder(path)) };
+  return {
+    noteCount,
+    folders,
+    files: (collapsed ? folders.slice(0, 3) : folders).map(({ path }) => filesInFolder(path)),
+  };
 }
 function sample(fn, input) {
   const start = performance.now();
@@ -80,6 +83,7 @@ for (const [notes, chapters] of [
   console.log(
     JSON.stringify({
       node: process.version,
+      scenario: collapsed ? "3 expanded folders" : "all expanded folders",
       notes,
       chapters,
       baselineMs: b,

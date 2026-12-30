@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -6,6 +6,7 @@ import {
   Image,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -48,6 +49,9 @@ import {
   type BookMark,
   type ReaderChapter,
 } from "./book-store";
+
+// Clock sampling happens only in native events/effects, never in rendering.
+const readerClock = () => Date.now();
 
 const palettes = {
   paper: {
@@ -211,7 +215,7 @@ function ReadingContent({
           gestureStart.current = {
             x: event.nativeEvent.pageX,
             y: event.nativeEvent.pageY,
-            time: Date.now(),
+            time: readerClock(),
           };
         else gestureStart.current = null;
       }}
@@ -221,7 +225,7 @@ function ReadingContent({
         if (!gesture) return;
         const dx = event.nativeEvent.pageX - gesture.x;
         const dy = event.nativeEvent.pageY - gesture.y;
-        if (Date.now() - gesture.time < 450 && Math.abs(dx) > 80 && Math.abs(dy) < 45)
+        if (readerClock() - gesture.time < 450 && Math.abs(dx) > 80 && Math.abs(dy) < 45)
           onSwipe(dx < 0 ? 1 : -1);
       }}
       onTouchCancel={() => {
@@ -231,7 +235,11 @@ function ReadingContent({
       style={{ flex: 1 }}
       contentContainerStyle={styles.readingBody}
     >
-      <Text style={[styles.pageKicker, { color: palette.muted }]}>{record.title}</Text>
+      {record.blocks[0]?.kind !== "text" ||
+      !record.blocks[0].heading ||
+      record.blocks[0].text !== record.title ? (
+        <Text style={[styles.pageKicker, { color: palette.muted }]}>{record.title}</Text>
+      ) : null}
       {record.blocks.length ? (
         record.blocks.map((b, i) =>
           b.kind === "image" ? (
@@ -288,6 +296,7 @@ export function BookReaderScreen({
   const [notice, setNotice] = useState("");
   const [revision, setRevision] = useState(0);
   const [force, setForce] = useState(false);
+  const [requestLanguage, setRequestLanguage] = useState(initialSettings.ocrLanguage);
   const [panel, setPanel] = useState<"none" | "settings" | "contents" | "translation">("none");
   const [immersive, setImmersive] = useState(false);
   const [marks, setMarks] = useState<BookMark[]>([]);
@@ -297,19 +306,19 @@ export function BookReaderScreen({
   const [translating, setTranslating] = useState(false);
   const [elapsed, setElapsed] = useState(book.activeMs);
   const position = useRef({ page: book.page, fraction: book.fraction });
-  const initial = useRef(book.fraction);
-  const lastInput = useRef(Date.now());
+  const [initialFraction, setInitialFraction] = useState(book.fraction);
+  const lastInput = useRef(0);
   const savedAt = useRef(0);
   const lastSaved = useRef<{ page: number; fraction: number } | null>(null);
   const translationAbort = useRef<AbortController | null>(null);
   const mounted = useRef(true);
   const canRead = useRef(false);
-  canRead.current = !!record && record.blocks.length > 0 && panel === "none";
+
   const elapsedRef = useRef(book.activeMs);
-  const timePrevious = useRef(Date.now());
-  const appActive = useRef(AppState.currentState === "active");
+  const timePrevious = useRef(0);
+  const appActive = useRef(false);
   function touch() {
-    lastInput.current = Date.now();
+    lastInput.current = readerClock();
   }
   function report(reason: unknown) {
     if (mounted.current) setNotice(reason instanceof Error ? reason.message : String(reason));
@@ -325,7 +334,7 @@ export function BookReaderScreen({
     });
   }
   const saveRef = useRef(persistPosition);
-  saveRef.current = persistPosition;
+
   function tick(now: number) {
     const delta = activeReadingDelta(
       timePrevious.current,
@@ -341,43 +350,46 @@ export function BookReaderScreen({
     }
   }
   const tickRef = useRef(tick);
-  tickRef.current = tick;
+  useLayoutEffect(() => {
+    if (timePrevious.current) tickRef.current(readerClock());
+    canRead.current = !!record && record.blocks.length > 0 && panel === "none";
+  }, [record, panel]);
   useEffect(() => {
     mounted.current = true;
+    timePrevious.current = readerClock();
+    lastInput.current = readerClock();
+    appActive.current = AppState.currentState === "active";
     void bookMarks(book.id).then(setMarks).catch(report);
     void bookChapters(book).then(setChapters).catch(report);
+    const tickDevice = tickRef.current;
+    const saveDevice = saveRef.current;
     const interval = setInterval(() => {
-      tickRef.current(Date.now());
-      void saveRef.current();
+      tickDevice(readerClock());
+      void saveDevice();
     }, 5000);
     const sub = AppState.addEventListener("change", (state) => {
-      tickRef.current(Date.now());
+      tickDevice(readerClock());
       appActive.current = state === "active";
-      timePrevious.current = Date.now();
-      if (state === "active") lastInput.current = Date.now();
-      else void saveRef.current();
+      timePrevious.current = readerClock();
+      if (state === "active") lastInput.current = readerClock();
+      else void saveDevice();
     });
     return () => {
       mounted.current = false;
       clearInterval(interval);
       sub.remove();
-      tickRef.current(Date.now());
-      void saveRef.current();
+      tickDevice(readerClock());
+      void saveDevice();
       translationAbort.current?.abort();
     };
-  }, [book.id]);
+  }, [book]);
   useEffect(() => {
     let current = true;
-    setRecord(null);
-    setError("");
-    translationAbort.current?.abort();
-    setTranslation("");
-    setTranslating(false);
-    void readBookPage(book, page, settings.ocrLanguage, force)
+    void readBookPage(book, page, requestLanguage, force)
       .then((next) => {
         if (current) {
           setRecord(next);
-          touch();
+          lastInput.current = readerClock();
         }
       })
       .catch((reason) => {
@@ -386,32 +398,40 @@ export function BookReaderScreen({
     return () => {
       current = false;
     };
-  }, [book.id, page, revision]); // OCR language changes apply on explicit rescans / next page.
+  }, [book, page, revision, force, requestLanguage]);
+  function resetPage() {
+    translationAbort.current?.abort();
+    setTranslation("");
+    setTranslating(false);
+    setRecord(null);
+    setError("");
+  }
   function setPosition(value: number) {
     if (position.current.page !== page) return;
     const next = clampFraction(value);
     position.current = { page, fraction: next };
     setFraction(next);
     touch();
-    if (Date.now() - savedAt.current > 1500) {
-      savedAt.current = Date.now();
+    if (readerClock() - savedAt.current > 1500) {
+      savedAt.current = readerClock();
       void persistPosition();
     }
   }
   function navigate(index: number, anchor = 0) {
     if (!Number.isSafeInteger(index) || index < 0 || index >= book.pageCount) return;
     if (index === page && anchor === fraction) {
-      initial.current = fraction;
+      setInitialFraction(fraction);
       setPanel("none");
       return;
     }
-    tickRef.current(Date.now());
+    tickRef.current(readerClock());
     // Persist the target, not an asynchronous scroll from the old page.
     position.current = { page: index, fraction: anchor };
-    initial.current = anchor;
+    setInitialFraction(anchor);
     setFraction(anchor);
-    setRecord(null);
+    resetPage();
     setPage(index);
+    setRequestLanguage(settings.ocrLanguage);
     setForce(false);
     setRevision((r) => r + 1);
     setPanel("none");
@@ -502,6 +522,10 @@ export function BookReaderScreen({
       edges={["top", "bottom", "left", "right"]}
       style={[styles.root, { backgroundColor: palette.bg }]}
     >
+      <StatusBar
+        barStyle={settings.theme === "night" ? "light-content" : "dark-content"}
+        hidden={immersive}
+      />
       {!immersive ? (
         <View style={[styles.top, { borderBottomColor: palette.line }]}>
           <Tool
@@ -647,6 +671,8 @@ export function BookReaderScreen({
               <Pressable
                 style={[styles.choice, { borderColor: palette.accent }]}
                 onPress={() => {
+                  resetPage();
+                  setRequestLanguage(settings.ocrLanguage);
                   setForce(true);
                   setRevision((r) => r + 1);
                   setPanel("none");
@@ -658,7 +684,7 @@ export function BookReaderScreen({
           ) : null}
           <Pressable
             onPress={() => {
-              initial.current = fraction;
+              setInitialFraction(fraction);
               setPanel("none");
             }}
             style={[styles.primary, { backgroundColor: palette.accent }]}
@@ -735,7 +761,7 @@ export function BookReaderScreen({
           )}
           <Pressable
             onPress={() => {
-              initial.current = fraction;
+              setInitialFraction(fraction);
               setPanel("none");
             }}
             style={[styles.primary, { backgroundColor: palette.accent }]}
@@ -761,7 +787,7 @@ export function BookReaderScreen({
             onPress={() => {
               translationAbort.current?.abort();
               setTranslating(false);
-              initial.current = fraction;
+              setInitialFraction(fraction);
               setPanel("none");
             }}
             style={[styles.primary, { backgroundColor: palette.accent }]}
@@ -773,7 +799,11 @@ export function BookReaderScreen({
         <View style={styles.center}>
           <Text style={{ color: foreground, textAlign: "center", lineHeight: 26 }}>{error}</Text>
           <Pressable
-            onPress={() => setRevision((r) => r + 1)}
+            onPress={() => {
+              resetPage();
+              setRequestLanguage(settings.ocrLanguage);
+              setRevision((r) => r + 1);
+            }}
             style={[styles.choice, { borderColor: palette.accent }]}
           >
             <Text style={{ color: palette.accent }}>重新读取</Text>
@@ -786,7 +816,7 @@ export function BookReaderScreen({
           record={record}
           settings={settings}
           palette={palette}
-          initialFraction={initial.current}
+          initialFraction={initialFraction}
           onInput={touch}
           onPosition={setPosition}
           onSwipe={(direction) => navigate(page + direction)}
@@ -814,7 +844,7 @@ export function BookReaderScreen({
               已读 {displayPercent}%
             </Text>
             <Text style={{ color: palette.muted, fontSize: 12 }}>
-              剩余 {Math.ceil(100 - percent)}%
+              剩余 {Math.round((100 - displayPercent) * 10) / 10}%
             </Text>
           </View>
           <View
@@ -834,7 +864,7 @@ export function BookReaderScreen({
             <Tool
               label="目录与书签"
               onPress={() => {
-                initial.current = fraction;
+                setInitialFraction(fraction);
                 setPanel(panel === "contents" ? "none" : "contents");
               }}
             >
@@ -850,7 +880,7 @@ export function BookReaderScreen({
             <Tool
               label="阅读设置"
               onPress={() => {
-                initial.current = fraction;
+                setInitialFraction(fraction);
                 setPanel(panel === "settings" ? "none" : "settings");
               }}
             >

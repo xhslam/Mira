@@ -70,3 +70,30 @@ describe("note sidebar index", () => {
       for (const b of fixtures) for (const c of fixtures) check(Object.freeze([a, b, c]));
   });
 });
+
+it("lazy folder lookup is stable for Unicode collation ties, duplicate names and arbitrary first-visit order", () => {
+  const fixtures = [
+    "a/é.md",
+    "a/é.md",
+    "a/É.md",
+    "a/笔记2.md",
+    "a/笔记10.md",
+    "z/alpha.md",
+    "z/Beta.md",
+    "root.md",
+  ].map((path) => entry(path, "file"));
+  for (let rotate = 0; rotate < fixtures.length; rotate++) {
+    const group = fixtures.slice(rotate).concat(fixtures.slice(0, rotate));
+    const index = createSidebarNoteIndex(group);
+    for (const folder of ["z", "a", null, "a", "z", null]) {
+      const expected = group
+        .filter(
+          (e) =>
+            (e.path.includes("/") ? e.path.slice(0, e.path.lastIndexOf("/")) : null) === folder,
+        )
+        .sort((a, b) => a.name.localeCompare(b.name));
+      expect(index.filesInFolder(folder)).toEqual(expected);
+      expect(index.filesInFolder(folder)).toBe(index.filesInFolder(folder));
+    }
+  }
+});

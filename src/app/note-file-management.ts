@@ -39,6 +39,7 @@ export function noteFilesInFolder(
 function summarizeFolders(
   entries: readonly FileEntry[],
   notes: readonly FileEntry[],
+  compare: (left: string, right: string) => number = (left, right) => left.localeCompare(right),
 ): readonly NoteFolderSummary[] {
   const counts = new Map<string, number>();
   for (const entry of entries) {
@@ -54,7 +55,7 @@ function summarizeFolders(
 
   return Object.freeze(
     [...counts]
-      .sort(([left], [right]) => left.localeCompare(right))
+      .sort(([left], [right]) => compare(left, right))
       .map(([path, count]) => {
         const parts = path.split("/");
         return Object.freeze({ path, name: parts.at(-1) ?? path, depth: parts.length - 1, count });
@@ -77,13 +78,26 @@ export function createSidebarNoteIndex(entries: readonly FileEntry[]) {
     if (bucket) bucket.push(entry);
     else direct.set(parent, [entry]);
   }
-  for (const bucket of direct.values()) {
-    Object.freeze(bucket.sort((left, right) => left.name.localeCompare(right.name)));
-  }
+  // Match localeCompare's default collation, without constructing collation state per comparison.
+  const compare =
+    typeof Intl.Collator === "function"
+      ? new Intl.Collator().compare
+      : (a: string, b: string) => a.localeCompare(b);
+  // Sort only directories the UI actually expands. Repeated lookups are immutable and O(1).
+  const sorted = new Map<string | null, readonly FileEntry[]>();
+
   return Object.freeze({
     noteCount: notes.length,
-    folders: summarizeFolders(entries, notes),
-    filesInFolder: (folder: string | null): readonly FileEntry[] => direct.get(folder) ?? NO_FILES,
+    folders: summarizeFolders(entries, notes, compare),
+    filesInFolder: (folder: string | null): readonly FileEntry[] => {
+      const cached = sorted.get(folder);
+      if (cached) return cached;
+      const bucket = direct.get(folder);
+      if (!bucket) return NO_FILES;
+      const result = Object.freeze(bucket.sort((left, right) => compare(left.name, right.name)));
+      sorted.set(folder, result);
+      return result;
+    },
   });
 }
 
