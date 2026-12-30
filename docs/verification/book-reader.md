@@ -121,3 +121,24 @@ an earlier all-folder repeat was 630.559 ms → 6.495 ms (97.09×). These are
 JS sidebar **data preparation** measurements, not APK startup, input or
 filesystem performance. Full raw samples are in
 [mira-reader-perf-2026-12-30.json](mira-reader-perf-2026-12-30.json).
+
+UI acceptance on an isolated Android 35 ARM64 emulator:
+
+- Imported the generated EPUB via the platform picker; chapter navigation, raster
+  illustration, bookmark, font size, paper/night theme worked.
+- Imported a text PDF and a two-page image-only PDF; both displayed reflowed
+  selectable text rather than the original page. For the image-only document
+  Wi-Fi and mobile data were disabled; ML Kit explicitly selected its local
+  bundled model. Both English example word boundaries were preserved, while OCR
+  introduced a minor stray vertical stroke and ASCII punctuation in Chinese.
+- Set the image-only PDF to 100%, then force-stopped and reinstalled the
+  validation package over the previous development package. Shelf retained
+  three books, their independent positions (100%, 50%, 66.6%), reading statistics
+  and saved night mode. Reopening the PDF showed cached page 2 without a new OCR
+  model invocation in that process. Existing IELTS entry and learning navigation
+  still opened. Translation consent dialog was verified; no live API key was
+  supplied to the isolated emulator.
+- Native screenshot exposed dark status-bar contrast and an absolute immersive
+  restore chip overlapping the system navigation bar. Corrected the status style,
+  removed duplicated chapter headings, and placed the chip in normal safe-area
+  layout. The latter has a layout regression check.

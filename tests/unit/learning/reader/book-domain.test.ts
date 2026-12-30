@@ -171,3 +171,18 @@ it("batch insert equals the serial page projection for every boundary size and b
     expect(entries).toEqual(pages.map((page, i) => ["book-id", i, page]));
   }
 });
+
+it("keeps the immersive restore control in the safe-area layout instead of absolute system-bar overlap", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(
+    new URL("../../../../src/learning/reader/book-reader-screen.tsx", import.meta.url),
+    "utf8",
+  );
+  const style = source.slice(
+    source.indexOf("immersive: {"),
+    source.indexOf("panel:", source.indexOf("immersive: {")),
+  );
+  expect(style).toContain('alignSelf: "flex-end"');
+  expect(style).not.toContain('position: "absolute"');
+  expect(source).toContain('accessibilityLabel="显示阅读工具"');
+});

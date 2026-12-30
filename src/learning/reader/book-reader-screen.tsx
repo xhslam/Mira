@@ -947,9 +947,9 @@ const styles = StyleSheet.create({
     paddingTop: 4,
   },
   immersive: {
-    position: "absolute",
-    bottom: 20,
-    right: 20,
+    alignSelf: "flex-end",
+    marginBottom: 12,
+    marginRight: 20,
     padding: 10,
     borderRadius: 22,
     flexDirection: "row",
