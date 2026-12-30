@@ -1,7 +1,6 @@
-import { lazy, Suspense, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import {
-  BookOpen,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -38,10 +37,6 @@ import { syncResourcePhrases } from "./resource-phrase-sync";
 
 import type { LearningLeaveRef } from "./learning-tab-transition";
 
-const BookShelf = lazy(() =>
-  import("./reader/book-shelf").then((module) => ({ default: module.BookShelf })),
-);
-
 type LibraryFilter = "all" | "audio" | "video" | "text";
 
 type Props = Readonly<{
@@ -66,7 +61,6 @@ export function LibraryScreen({
   useEffect(() => {
     snapshotRef.current = snapshot;
   }, [snapshot]);
-  const [showBooks, setShowBooks] = useState(false);
   const [message, setMessage] = useState("");
   const [filter, setFilter] = useState<LibraryFilter>("all");
   const [expandedResourceId, setExpandedResourceId] = useState<string | null>(null);
@@ -528,39 +522,6 @@ export function LibraryScreen({
 
   return (
     <View style={styles.content}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="打开电子书书架"
-        onPress={() => setShowBooks(true)}
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 12,
-          paddingVertical: 12,
-          paddingHorizontal: 4,
-        }}
-      >
-        <BookOpen color={theme.colors.accent} size={24} strokeWidth={1.5} />
-        <View style={{ flex: 1 }}>
-          <Text style={{ color: theme.colors.text, fontSize: 16, fontWeight: "600" }}>
-            电子书阅读
-          </Text>
-          <Text style={{ color: theme.colors.mutedText, fontSize: 12, marginTop: 4 }}>
-            PDF · EPUB · 沉浸式阅读
-          </Text>
-        </View>
-        <ChevronRight color={theme.colors.mutedText} size={18} />
-      </Pressable>
-      {showBooks ? (
-        <Suspense fallback={<Text style={{ color: theme.colors.mutedText }}>正在打开书架…</Text>}>
-          <BookShelf
-            visible={showBooks}
-            onClose={() => setShowBooks(false)}
-            theme={theme}
-            services={services}
-          />
-        </Suspense>
-      ) : null}
       {message ? (
         <Pressable accessibilityRole="button" onPress={() => setMessage("")} style={styles.message}>
           <Text style={styles.messageText}>{message}</Text>

@@ -1,5 +1,5 @@
 import { FileText } from "lucide-react-native";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { setEditorInputEnabled } from "inkstone-workspace-access";
 import {
   ActivityIndicator,
@@ -46,6 +46,10 @@ import { GlobalSidebar } from "./global-sidebar";
 import { NotesOverviewScreen } from "./notes-overview-screen";
 import { useAndroidBack } from "./use-android-back";
 import { PrimaryNavigation } from "./primary-navigation";
+
+const BookShelf = lazy(() =>
+  import("../learning/reader/book-shelf").then((module) => ({ default: module.BookShelf })),
+);
 
 export function AppShellScreen() {
   if (Platform.OS === "web")
@@ -464,6 +468,30 @@ function NativeAppShellScreen() {
                   )}
                   services={services}
                 />
+              </View>
+            ) : state.activeTab === "reader" ? (
+              <View style={styles.destination}>
+                <Suspense
+                  fallback={
+                    <>
+                      <View style={styles.destination}>
+                        <ActivityIndicator color={appearance.colors.accent} />
+                      </View>
+                      <PrimaryNavigation
+                        activeTab="reader"
+                        clickVibration={clickVibration}
+                        onSelect={navigatePrimary}
+                      />
+                    </>
+                  }
+                >
+                  <BookShelf
+                    onNavigate={navigatePrimary}
+                    clickVibration={clickVibration}
+                    services={services}
+                    theme={appearance}
+                  />
+                </Suspense>
               </View>
             ) : state.activeTab === "settings" ? (
               <View style={styles.destination}>

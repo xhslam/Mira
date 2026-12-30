@@ -9,11 +9,13 @@ import {
   Text,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import { ArrowLeft, BookOpen, ChevronRight, Plus, Trash2 } from "lucide-react-native";
+import { BookOpen, ChevronRight, Plus, Trash2 } from "lucide-react-native";
 import * as DocumentPicker from "expo-document-picker";
 import type { AppServices } from "../../app/app-services";
 import type { Theme } from "../../app/theme";
+import { useAndroidBack } from "../../app/use-android-back";
+import type { PrimaryTab } from "../../app/app-shell-state";
+import { PrimaryNavigation } from "../../app/primary-navigation";
 import { BookReaderScreen, formatReadingTime } from "./book-reader-screen";
 import {
   defaultReaderSettings,
@@ -31,14 +33,16 @@ import {
   type Book,
 } from "./book-store";
 
+const importInProgressMessage = "书籍正在导入，请完成后再离开。";
+
 export function BookShelf({
-  visible,
-  onClose,
+  onNavigate,
+  clickVibration,
   services,
   theme,
 }: {
-  visible: boolean;
-  onClose: () => void;
+  onNavigate: (tab: PrimaryTab) => void;
+  clickVibration: boolean;
   services: AppServices;
   theme: Theme;
 }) {
@@ -83,7 +87,7 @@ export function BookShelf({
   }, []);
   useEffect(() => {
     let active = true;
-    if (visible && !selected)
+    if (!selected)
       void Promise.resolve().then(() => {
         if (active) refresh();
       });
@@ -91,12 +95,19 @@ export function BookShelf({
       active = false;
       invalidateRefresh();
     };
-  }, [visible, selected, refresh, invalidateRefresh]);
-  function back() {
-    if (running.current) return;
-    if (selected) {
-      setSelected(null);
-    } else onClose();
+  }, [selected, refresh, invalidateRefresh]);
+  function requestExit(navigate: () => void) {
+    if (running.current) {
+      setError(importInProgressMessage);
+      return;
+    }
+    navigate();
+  }
+  // While the import is writing its own private copy, both navigation paths
+  // must leave the shelf mounted. The system document picker handles its own Back.
+  useAndroidBack(busy, () => requestExit(() => undefined));
+  function backToShelf() {
+    setSelected(null);
   }
   async function pick() {
     if (running.current) return;
@@ -124,6 +135,7 @@ export function BookShelf({
     } finally {
       running.current = false;
       setBusy(false);
+      setError((current) => (current === importInProgressMessage ? "" : current));
     }
   }
   function confirmDelete(book: Book) {
@@ -148,171 +160,164 @@ export function BookShelf({
   }
   const colors = theme.colors;
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      presentationStyle="fullScreen"
-      onRequestClose={back}
-    >
-      {selected ? (
-        <BookReaderScreen
-          key={selected.id}
-          book={selected}
-          initialSettings={settings}
-          services={services}
-          onClose={back}
-        />
-      ) : (
-        <SafeAreaView
-          edges={["top", "bottom", "left", "right"]}
-          style={[styles.root, { backgroundColor: colors.canvas }]}
+    <View style={[styles.root, { backgroundColor: colors.canvas }]}>
+      <View style={styles.top}>
+        <Text style={[styles.topTitle, { color: colors.text }]}>书架</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="导入 PDF EPUB"
+          onPress={() => void pick()}
+          disabled={busy}
+          style={[styles.import, { backgroundColor: colors.text }]}
         >
-          <View style={styles.top}>
+          <Plus size={18} color={colors.canvas} />
+          <Text style={{ color: colors.canvas, fontWeight: "600" }}>导入</Text>
+        </Pressable>
+      </View>
+      <ScrollView contentContainerStyle={styles.shelf} keyboardShouldPersistTaps="handled">
+        <View style={styles.intro}>
+          <Text style={[styles.eyebrow, { color: colors.mutedText }]}>阅读 · 慢一点</Text>
+          <Text style={[styles.headline, { color: colors.text }]}>今天，读几页。</Text>
+          <View style={styles.stats}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.statNumber, { color: colors.text }]}>
+                {formatReadingTime(today)}
+              </Text>
+              <Text style={[styles.statLabel, { color: colors.mutedText }]}>今日阅读</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.statNumber, { color: colors.text }]}>
+                {formatReadingTime(total)}
+              </Text>
+              <Text style={[styles.statLabel, { color: colors.mutedText }]}>累计阅读</Text>
+            </View>
+          </View>
+        </View>
+        {busy ? (
+          <View style={styles.status}>
+            <ActivityIndicator color={colors.accent} />
+            <Text style={{ color: colors.mutedText }}>正在导入书籍…</Text>
+          </View>
+        ) : null}
+        {error ? (
+          <Pressable onPress={() => setError("")} style={styles.status}>
+            <Text style={{ color: colors.text, lineHeight: 22 }}>{error}</Text>
+          </Pressable>
+        ) : null}
+        <Text style={[styles.sectionTitle, { color: colors.text }]}>
+          我的书籍{" "}
+          <Text style={{ color: colors.mutedText, fontWeight: "400", fontSize: 14 }}>
+            {books.length}
+          </Text>
+        </Text>
+        {loading && !books.length ? (
+          <ActivityIndicator color={colors.accent} />
+        ) : !books.length ? (
+          <View style={styles.empty}>
+            <BookOpen color={colors.mutedText} size={40} strokeWidth={1.2} />
+            <Text style={{ color: colors.text, fontSize: 20, fontWeight: "600" }}>
+              从第一本书开始
+            </Text>
+            <Text style={{ color: colors.mutedText, textAlign: "center", lineHeight: 23 }}>
+              EPUB 排版阅读，PDF 提取文字与扫描件 OCR。导入后支持离线阅读，进度自动保存。
+            </Text>
             <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="返回学习资料库"
-              onPress={back}
-              disabled={busy}
-              style={styles.icon}
-            >
-              <ArrowLeft size={23} color={colors.text} />
-            </Pressable>
-            <Text style={[styles.topTitle, { color: colors.text }]}>书架</Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="导入 PDF EPUB"
               onPress={() => void pick()}
               disabled={busy}
-              style={[styles.import, { backgroundColor: colors.text }]}
+              style={[styles.import, { backgroundColor: colors.text, marginTop: 10 }]}
             >
-              <Plus size={18} color={colors.canvas} />
-              <Text style={{ color: colors.canvas, fontWeight: "600" }}>导入</Text>
+              <Plus color={colors.canvas} size={18} />
+              <Text style={{ color: colors.canvas }}>选择电子书</Text>
             </Pressable>
           </View>
-          <ScrollView contentContainerStyle={styles.shelf} keyboardShouldPersistTaps="handled">
-            <View style={styles.intro}>
-              <Text style={[styles.eyebrow, { color: colors.mutedText }]}>阅读 · 慢一点</Text>
-              <Text style={[styles.headline, { color: colors.text }]}>今天，读几页。</Text>
-              <View style={styles.stats}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.statNumber, { color: colors.text }]}>
-                    {formatReadingTime(today)}
-                  </Text>
-                  <Text style={[styles.statLabel, { color: colors.mutedText }]}>今日阅读</Text>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.statNumber, { color: colors.text }]}>
-                    {formatReadingTime(total)}
-                  </Text>
-                  <Text style={[styles.statLabel, { color: colors.mutedText }]}>累计阅读</Text>
-                </View>
-              </View>
-            </View>
-            {busy ? (
-              <View style={styles.status}>
-                <ActivityIndicator color={colors.accent} />
-                <Text style={{ color: colors.mutedText }}>正在导入书籍…</Text>
-              </View>
-            ) : null}
-            {error ? (
-              <Pressable onPress={() => setError("")} style={styles.status}>
-                <Text style={{ color: colors.text, lineHeight: 22 }}>{error}</Text>
-              </Pressable>
-            ) : null}
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>
-              我的书籍{" "}
-              <Text style={{ color: colors.mutedText, fontWeight: "400", fontSize: 14 }}>
-                {books.length}
-              </Text>
-            </Text>
-            {loading && !books.length ? (
-              <ActivityIndicator color={colors.accent} />
-            ) : !books.length ? (
-              <View style={styles.empty}>
-                <BookOpen color={colors.mutedText} size={40} strokeWidth={1.2} />
-                <Text style={{ color: colors.text, fontSize: 20, fontWeight: "600" }}>
-                  从第一本书开始
-                </Text>
-                <Text style={{ color: colors.mutedText, textAlign: "center", lineHeight: 23 }}>
-                  EPUB 排版阅读，PDF 提取文字与扫描件 OCR。导入后支持离线阅读，进度自动保存。
-                </Text>
+        ) : (
+          books.map((book, index) => {
+            const percent = progressPercent(book.page, book.fraction, book.pageCount);
+            const cover = ["#406E65", "#9F674B", "#5D6674", "#716344"][index % 4] ?? "#406E65";
+            return (
+              <View key={book.id} style={styles.bookRow}>
                 <Pressable
-                  onPress={() => void pick()}
+                  accessibilityRole="button"
+                  accessibilityLabel={"阅读 " + book.title}
                   disabled={busy}
-                  style={[styles.import, { backgroundColor: colors.text, marginTop: 10 }]}
+                  onPress={() => setSelected(book)}
+                  style={styles.bookMain}
                 >
-                  <Plus color={colors.canvas} size={18} />
-                  <Text style={{ color: colors.canvas }}>选择电子书</Text>
+                  <View style={[styles.cover, { backgroundColor: cover }]}>
+                    <BookOpen color="#F4EEE5" size={22} strokeWidth={1.4} />
+                    <Text style={styles.coverText}>{book.format.toUpperCase()}</Text>
+                  </View>
+                  <View style={{ flex: 1, gap: 7 }}>
+                    <Text numberOfLines={2} style={[styles.bookTitle, { color: colors.text }]}>
+                      {book.title}
+                    </Text>
+                    <Text numberOfLines={1} style={{ color: colors.mutedText, fontSize: 12 }}>
+                      {book.author ? book.author + " · " : ""}
+                      {formatReadingTime(book.activeMs)}
+                    </Text>
+                    <View
+                      style={{
+                        height: 3,
+                        backgroundColor: colors.borderSubtle,
+                        borderRadius: 3,
+                        overflow: "hidden",
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: `${percent}%`,
+                          height: 3,
+                          backgroundColor: colors.accent,
+                        }}
+                      />
+                    </View>
+                    <Text style={{ color: colors.mutedText, fontSize: 11 }}>
+                      {Math.floor(percent * 10) / 10}% · {book.page + 1}/{book.pageCount}
+                    </Text>
+                  </View>
+                  <ChevronRight color={colors.mutedText} size={17} />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={"移出 " + book.title}
+                  disabled={busy}
+                  onPress={() => confirmDelete(book)}
+                  style={styles.delete}
+                >
+                  <Trash2 color={colors.mutedText} size={17} />
                 </Pressable>
               </View>
-            ) : (
-              books.map((book, index) => {
-                const percent = progressPercent(book.page, book.fraction, book.pageCount);
-                const cover = ["#406E65", "#9F674B", "#5D6674", "#716344"][index % 4] ?? "#406E65";
-                return (
-                  <View key={book.id} style={styles.bookRow}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={"阅读 " + book.title}
-                      onPress={() => setSelected(book)}
-                      style={styles.bookMain}
-                    >
-                      <View style={[styles.cover, { backgroundColor: cover }]}>
-                        <BookOpen color="#F4EEE5" size={22} strokeWidth={1.4} />
-                        <Text style={styles.coverText}>{book.format.toUpperCase()}</Text>
-                      </View>
-                      <View style={{ flex: 1, gap: 7 }}>
-                        <Text numberOfLines={2} style={[styles.bookTitle, { color: colors.text }]}>
-                          {book.title}
-                        </Text>
-                        <Text numberOfLines={1} style={{ color: colors.mutedText, fontSize: 12 }}>
-                          {book.author ? book.author + " · " : ""}
-                          {formatReadingTime(book.activeMs)}
-                        </Text>
-                        <View
-                          style={{
-                            height: 3,
-                            backgroundColor: colors.borderSubtle,
-                            borderRadius: 3,
-                            overflow: "hidden",
-                          }}
-                        >
-                          <View
-                            style={{
-                              width: `${percent}%`,
-                              height: 3,
-                              backgroundColor: colors.accent,
-                            }}
-                          />
-                        </View>
-                        <Text style={{ color: colors.mutedText, fontSize: 11 }}>
-                          {Math.floor(percent * 10) / 10}% · {book.page + 1}/{book.pageCount}
-                        </Text>
-                      </View>
-                      <ChevronRight color={colors.mutedText} size={17} />
-                    </Pressable>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={"移出 " + book.title}
-                      onPress={() => confirmDelete(book)}
-                      style={styles.delete}
-                    >
-                      <Trash2 color={colors.mutedText} size={17} />
-                    </Pressable>
-                  </View>
-                );
-              })
-            )}
-          </ScrollView>
-        </SafeAreaView>
-      )}
-    </Modal>
+            );
+          })
+        )}
+      </ScrollView>
+      <PrimaryNavigation
+        activeTab="reader"
+        clickVibration={clickVibration}
+        onSelect={(tab) => requestExit(() => onNavigate(tab))}
+      />
+      {selected ? (
+        <Modal
+          visible
+          animationType="slide"
+          presentationStyle="fullScreen"
+          onRequestClose={backToShelf}
+        >
+          <BookReaderScreen
+            key={selected.id}
+            book={selected}
+            initialSettings={settings}
+            services={services}
+            onClose={backToShelf}
+          />
+        </Modal>
+      ) : null}
+    </View>
   );
 }
 const styles = StyleSheet.create({
   root: { flex: 1 },
   top: { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, minHeight: 64, gap: 7 },
-  icon: { minWidth: 40, minHeight: 46, alignItems: "center", justifyContent: "center" },
   topTitle: { fontSize: 19, fontWeight: "600", flex: 1 },
   import: {
     flexDirection: "row",

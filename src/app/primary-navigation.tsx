@@ -1,4 +1,4 @@
-import { BookOpen, Bot, Grid2X2Plus, NotebookPen, Settings } from "lucide-react-native";
+import { BookOpen, Bot, Grid2X2Plus, LibraryBig, NotebookPen, Settings } from "lucide-react-native";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   BackHandler,
@@ -21,6 +21,7 @@ const FOOTER_HEIGHT = 66;
 const destinationIcons = {
   agent: Bot,
   learn: BookOpen,
+  reader: LibraryBig,
   files: NotebookPen,
   settings: Settings,
 } as const;
@@ -39,7 +40,7 @@ export function PrimaryNavigation({
   const { colors } = useTheme();
   const t = useTranslate();
   const uiSound = useUiSound();
-  const { height } = useWindowDimensions();
+  const { height, width } = useWindowDimensions();
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -62,7 +63,13 @@ export function PrimaryNavigation({
           onPress={() => setOpen(false)}
         />
       ) : null}
-      <View pointerEvents="box-none" style={[styles.stack, height < 320 && styles.horizontalStack]}>
+      <View
+        pointerEvents="box-none"
+        style={[
+          styles.stack,
+          height < 400 && [styles.horizontalStack, { maxWidth: Math.max(48, width - 28) }],
+        ]}
+      >
         {open
           ? PRIMARY_TABS.map((id) => {
               const Icon = destinationIcons[id];
@@ -116,5 +123,5 @@ const styles = StyleSheet.create({
     gap: 8,
     zIndex: 4,
   },
-  horizontalStack: { flexDirection: "row" },
+  horizontalStack: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end" },
 });
