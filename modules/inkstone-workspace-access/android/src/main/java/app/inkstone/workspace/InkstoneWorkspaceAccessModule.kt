@@ -6,8 +6,12 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.system.Os
+import android.system.OsConstants
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
@@ -22,8 +26,72 @@ class InkstoneWorkspaceAccessModule : Module() {
   private fun versionCode(info: PackageInfo): Int =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode.toInt() else info.versionCode
 
+  // Use the existing Expo document root, not an alternate vault or a user-selected URI.
+  private fun managedFile(uri: String): File {
+    val context = appContext.reactContext ?: error("Android context unavailable")
+    val root = File(context.filesDir, "vmark-mobile").canonicalFile
+    val parsed = Uri.parse(uri)
+    // Match the legacy Expo file URI path interpretation to retain existing file identities.
+    require(parsed.scheme == "file" && parsed.authority.isNullOrEmpty()) { "Invalid managed vault URI" }
+    val file = File(parsed.path ?: error("Missing managed vault path")).canonicalFile
+    require(file.path.startsWith(root.path + File.separator)) { "Path outside managed vault" }
+    return file
+  }
+
+  private fun syncDirectory(directory: File) {
+    check(directory.isDirectory) { "Not a vault directory" }
+    val fd = Os.open(directory.path, OsConstants.O_RDONLY, 0)
+    try {
+      Os.fsync(fd)
+    } finally {
+      Os.close(fd)
+    }
+  }
+
+  private fun ensureDurableDirectory(directory: File) {
+    if (directory.isDirectory) return
+    val parent = directory.parentFile ?: error("Missing parent")
+    ensureDurableDirectory(parent)
+    check(directory.mkdir() || directory.isDirectory) { "Cannot create vault directory" }
+    syncDirectory(parent)
+    syncDirectory(directory)
+  }
+
   override fun definition() = ModuleDefinition {
     Name("InkstoneWorkspaceAccess")
+
+    AsyncFunction("writeManagedVaultDurably") { uri: String, contents: String ->
+      val target = managedFile(uri)
+      val parent = target.parentFile ?: error("Missing vault parent")
+      ensureDurableDirectory(parent)
+      // Same-directory temp + file fsync + atomic rename + directory fsync. Never
+      // truncate the known-good target; a crash before rename leaves it intact.
+      val temp = File.createTempFile(".mira-write-", ".tmp", parent)
+      try {
+        FileOutputStream(temp).use { output ->
+          output.write(contents.toByteArray(Charsets.UTF_8))
+          output.flush()
+          output.fd.sync()
+        }
+        Os.rename(temp.path, target.path)
+        syncDirectory(parent)
+      } finally {
+        // If rename succeeded the temp name no longer exists.
+        temp.delete()
+      }
+    }
+
+    AsyncFunction("moveManagedVaultDurably") { from: String, to: String ->
+      val source = managedFile(from)
+      val target = managedFile(to)
+      val parent = target.parentFile ?: error("Missing vault parent")
+      val sourceParent = source.parentFile ?: error("Missing vault source parent")
+      ensureDurableDirectory(parent)
+      RandomAccessFile(source, "r").use { it.fd.sync() }
+      Os.rename(source.path, target.path)
+      syncDirectory(parent)
+      if (sourceParent != parent) syncDirectory(sourceParent)
+    }
 
     Function("androidBuildNumber") {
       val context = appContext.reactContext ?: error("Android context unavailable")

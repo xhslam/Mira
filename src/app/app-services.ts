@@ -1,6 +1,7 @@
 import { createExpoMemoryStore } from "../ai/expo-memory-store";
 import type { MemoryStore } from "../ai/memory-store";
 import * as Crypto from "expo-crypto";
+import { managedVaultDurableMutations } from "inkstone-workspace-access";
 import * as DocumentPicker from "expo-document-picker";
 import { Directory, File, Paths } from "expo-file-system";
 import * as FileSystem from "expo-file-system/legacy";
@@ -176,7 +177,10 @@ async function hashBytes(contents: Uint8Array): Promise<string> {
 }
 
 export function createAppServices(): AppServices {
-  const storage = createExpoVaultStorage(FileSystem as ExpoFileSystemAdapter);
+  const storage = createExpoVaultStorage(
+    FileSystem as ExpoFileSystemAdapter,
+    managedVaultDurableMutations(),
+  );
   const settingsStore = createSettingsStore(storage);
   const searchIndex = createExpoSearchIndex();
   const phase6Store = createExpoPhase6Store();

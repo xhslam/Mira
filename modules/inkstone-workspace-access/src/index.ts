@@ -11,6 +11,8 @@ type WorkspaceAccessNativeModule = Readonly<{
   resolveBookmark(serializedBookmark: string): ResolvedWorkspaceBookmark;
   stopAccessing(uri: string): void;
   androidBuildNumber?(): number;
+  writeManagedVaultDurably?(uri: string, contents: string): Promise<void>;
+  moveManagedVaultDurably?(from: string, to: string): Promise<void>;
   installAndroidUpdate?(sha256: string, build: number): Promise<boolean>;
   openAndroidInstallPermission?(): void;
   performClickHaptic?(): boolean;
@@ -57,4 +59,15 @@ export async function installAndroidUpdate(sha256: string, build: number): Promi
 
 export function openAndroidInstallPermission(): void {
   nativeModule?.openAndroidInstallPermission?.();
+}
+
+/** Only the native Android implementation advertises durable, atomic mutations. */
+export function managedVaultDurableMutations() {
+  const write = nativeModule?.writeManagedVaultDurably;
+  const move = nativeModule?.moveManagedVaultDurably;
+  if (!write || !move) return undefined;
+  return Object.freeze({
+    write: (uri: string, contents: string) => write(uri, contents),
+    move: (from: string, to: string) => move(from, to),
+  });
 }

@@ -8,6 +8,7 @@ import {
 } from "inkstone-workspace-access";
 
 import { checkAndroidRelease, type AndroidRelease } from "../updates/android-release";
+import { formatAndroidVersion } from "../updates/android-version";
 import { useTheme } from "./theme";
 
 let installation: Promise<boolean> | undefined;
@@ -51,7 +52,9 @@ export function AndroidUpdateSettings() {
       .then((result) => {
         if (!active) return;
         setRelease(result);
-        setStatus(result ? `发现新版 · 构建 ${result.build}` : "当前已是最新版本。");
+        setStatus(
+          result ? `发现新版 · ${formatAndroidVersion(result.build)}` : "当前已是最新版本。",
+        );
       })
       .catch((error: unknown) => {
         if (active) {
@@ -107,7 +110,9 @@ export function AndroidUpdateSettings() {
 
   return (
     <View style={styles.content}>
-      <Text style={{ color: colors.text }}>当前构建 {build ?? "不可用"}</Text>
+      <Text style={{ color: colors.text }}>
+        当前版本 {build === undefined ? "不可用" : formatAndroidVersion(build)}
+      </Text>
       <Text accessibilityLiveRegion="polite" style={{ color: colors.mutedText }}>
         {status || (build === undefined ? "此安装包不支持应用内更新。" : "正在检查更新…")}
       </Text>

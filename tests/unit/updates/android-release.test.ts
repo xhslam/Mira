@@ -47,3 +47,20 @@ describe("Android GitHub updates", () => {
     await expect(checkAndroidRelease(1)).rejects.toThrow("503");
   });
 });
+
+test("release version labels preserve old numeric update routing and ordering", async () => {
+  const { formatAndroidVersion } = await import("../../../src/updates/android-version");
+  expect(formatAndroidVersion(100010)).toBe("1.0.10");
+  expect(formatAndroidVersion(100011)).toBe("1.0.11");
+  expect(formatAndroidVersion(1)).toBe("1.0.0");
+  for (let build = 100001; build <= 100050; build++) {
+    expect(formatAndroidVersion(build)).toBe(`1.0.${build - 100000}`);
+    const release = resolveAndroidRelease(
+      { build, sha256, version: formatAndroidVersion(build) },
+      build - 1,
+    );
+    expect(release?.build).toBe(build);
+    expect(release?.url).toContain(`android-${build}/`);
+    expect(resolveAndroidRelease({ build, sha256, version: "99.99.99" }, build)).toBeNull();
+  }
+});
