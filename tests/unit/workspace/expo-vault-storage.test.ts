@@ -83,3 +83,46 @@ describe("Expo vault storage", () => {
     },
   );
 });
+
+describe("durable managed-vault mutations", () => {
+  test("native atomic write and move never fall back to a truncating write or delete", async () => {
+    const fs = createFileSystem();
+    const calls: unknown[] = [];
+    const storage = createExpoVaultStorage(fs.api, {
+      async write(uri: string, value: string) {
+        calls.push(["write", uri, value]);
+      },
+      async move(from: string, to: string) {
+        calls.push(["move", from, to]);
+      },
+    });
+    for (const name of ["catalog.json", "documents/a b.md", "documents/中文.md"]) {
+      await storage.write(name, "value");
+      await storage.move(name, name + ".bak");
+    }
+    expect(calls).toHaveLength(6);
+    expect(calls[0]).toEqual(["write", "file:///private/vmark-mobile/catalog.json", "value"]);
+    expect(calls[1]).toEqual([
+      "move",
+      "file:///private/vmark-mobile/catalog.json",
+      "file:///private/vmark-mobile/catalog.json.bak",
+    ]);
+    expect(fs.calls).toEqual([]);
+  });
+
+  test("a failed atomic operation rejects rather than truncating old data", async () => {
+    const fs = createFileSystem();
+    fs.values.set("file:///private/vmark-mobile/catalog.json", "old");
+    const reject = async () => {
+      throw new Error("simulated fsync failure");
+    };
+    const storage = createExpoVaultStorage(fs.api, { write: reject, move: reject });
+    await expect(storage.write("catalog.json", "new")).rejects.toThrow("simulated fsync failure");
+    await expect(storage.move("documents/tmp", "catalog.json")).rejects.toThrow(
+      "simulated fsync failure",
+    );
+    expect(await storage.read("catalog.json")).toBe("old");
+    expect(fs.calls).toEqual([]);
+    await expect(storage.write("../outside", "unsafe")).rejects.toThrow("Unsafe vault path");
+  });
+});

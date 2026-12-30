@@ -10,6 +10,11 @@ export type ExpoFileSystemAdapter = Readonly<{
   deleteAsync(uri: string, options?: Readonly<{ idempotent?: boolean }>): Promise<void>;
 }>;
 
+export type DurableVaultMutations = Readonly<{
+  write(uri: string, contents: string): Promise<void>;
+  move(from: string, to: string): Promise<void>;
+}>;
+
 function assertSafePath(path: string): void {
   if (
     path.length === 0 ||
@@ -22,7 +27,10 @@ function assertSafePath(path: string): void {
   }
 }
 
-export function createExpoVaultStorage(fileSystem: ExpoFileSystemAdapter): VaultStorage {
+export function createExpoVaultStorage(
+  fileSystem: ExpoFileSystemAdapter,
+  durable?: DurableVaultMutations,
+): VaultStorage {
   if (fileSystem.documentDirectory === null) {
     throw new Error("App-private document storage is unavailable");
   }
@@ -49,12 +57,14 @@ export function createExpoVaultStorage(fileSystem: ExpoFileSystemAdapter): Vault
     },
     async write(path: string, contents: string) {
       assertSafePath(path);
+      if (durable) return durable.write(resolve(path), contents);
       await ensureParent(path);
       await fileSystem.writeAsStringAsync(resolve(path), contents);
     },
     async move(from: string, to: string) {
       assertSafePath(from);
       assertSafePath(to);
+      if (durable) return durable.move(resolve(from), resolve(to));
       await ensureParent(to);
       const target = resolve(to);
       if ((await fileSystem.getInfoAsync(target)).exists) {
