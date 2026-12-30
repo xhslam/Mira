@@ -1,1 +1,5 @@
-{"platforms":["apple","android"],"apple":{"modules":["MiraBookReaderModule"]},"android":{"modules":["app.mira.reader.MiraBookReaderModule"]}}
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["MiraBookReaderModule"] },
+  "android": { "modules": ["app.mira.reader.MiraBookReaderModule"] }
+}
