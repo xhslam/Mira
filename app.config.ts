@@ -1,4 +1,5 @@
 import type { ExpoConfig } from "expo/config";
+import { formatAndroidVersion } from "./src/updates/android-version.js";
 
 const androidBuild = Number(process.env.MIRA_ANDROID_BUILD ?? "1");
 
@@ -6,7 +7,7 @@ const config: ExpoConfig = {
   name: "mira",
   slug: "inkstone-markdown",
   scheme: "inkstone",
-  version: "1.0.0",
+  version: formatAndroidVersion(androidBuild),
   orientation: "default",
   icon: "./assets/icon.png",
   userInterfaceStyle: "automatic",
