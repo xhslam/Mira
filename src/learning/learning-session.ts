@@ -74,6 +74,7 @@ export function learningHomePreview(snapshot: LearningSnapshot) {
 
 export type LearningTranslationUpdate = Readonly<{
   sentenceId: string;
+  sourceText?: string;
   translation: string;
 }>;
 
@@ -97,6 +98,10 @@ function translationSourceSentences(
   );
 }
 
+function translationSourceKey(text: string): string {
+  return text.trim().replace(/\s+/gu, " ").toLowerCase();
+}
+
 export function reconcileLearningTranslations(
   snapshot: LearningSnapshot,
   resourceId: string,
@@ -106,28 +111,33 @@ export function reconcileLearningTranslations(
   if (!resource) return snapshot;
   const tracks = snapshot.transcriptTracks.filter((track) => track.resourceId === resourceId);
   const allSentences = [...resource.sentences, ...tracks.flatMap((track) => track.sentences)];
-  const translationById = new Map<string, string>();
-  const translationByFingerprint = new Map<string, string>();
+  // Subtitle reimports reuse ordinal IDs. Match the actual source as well as the ID,
+  // retaining context-specific translations when two different cues have the same text.
+  const translationById = new Map<string, { source: string; translation: string }>();
+  const translationByText = new Map<string, string>();
 
   allSentences.forEach((sentence) => {
     const translation = sentence.translation?.trim();
     if (!translation) return;
-    translationById.set(sentence.id, translation);
-    translationByFingerprint.set(fingerprintText(sentence.text), translation);
+    const source = translationSourceKey(sentence.text);
+    translationById.set(sentence.id, { source, translation });
+    translationByText.set(source, translation);
   });
   snapshot.translations.forEach((entry) => {
     const translation = entry.translation.trim();
-    if (!translation) return;
-    translationById.set(entry.sentenceId, translation);
-    translationByFingerprint.set(entry.sourceFingerprint, translation);
+    if (!translation || typeof entry.sourceText !== "string") return;
+    const source = translationSourceKey(entry.sourceText);
+    translationById.set(entry.sentenceId, { source, translation });
+    translationByText.set(source, translation);
   });
 
   let changed = false;
   const reconcileSentence = (sentence: LearningSentence): LearningSentence => {
     if (sentence.translation?.trim()) return sentence;
+    const source = translationSourceKey(sentence.text);
+    const cached = translationById.get(sentence.id);
     const translation =
-      translationById.get(sentence.id) ??
-      translationByFingerprint.get(fingerprintText(sentence.text));
+      cached?.source === source ? cached.translation : translationByText.get(source);
     if (!translation) return sentence;
     changed = true;
     return Object.freeze({ ...sentence, translation });
@@ -180,23 +190,28 @@ export function applyLearningTranslations(
   const normalizedUpdates = updates.flatMap((update) => {
     const source = sourceById.get(update.sentenceId);
     const translation = update.translation.trim();
-    return source && translation ? [Object.freeze({ source, translation })] : [];
+    if (!source || !translation) return [];
+    const sourceKey = translationSourceKey(source.text);
+    if (update.sourceText !== undefined && translationSourceKey(update.sourceText) !== sourceKey)
+      return [];
+    return [Object.freeze({ source, sourceKey, translation })];
   });
   if (!normalizedUpdates.length) return snapshot;
 
-  const translationById = new Map(
-    normalizedUpdates.map(({ source, translation }) => [source.id, translation]),
-  );
+  const translationById = new Map(normalizedUpdates.map((update) => [update.source.id, update]));
   const translationByContent = new Map(
-    normalizedUpdates.map(({ source, translation }) => [
-      `${source.order}:${fingerprintText(source.text)}`,
+    normalizedUpdates.map(({ source, sourceKey, translation }) => [
+      `${source.order}:${sourceKey}`,
       translation,
     ]),
   );
   const updateSentence = (sentence: LearningSentence): LearningSentence => {
+    const key = translationSourceKey(sentence.text);
+    const sameId = translationById.get(sentence.id);
     const translation =
-      translationById.get(sentence.id) ??
-      translationByContent.get(`${sentence.order}:${fingerprintText(sentence.text)}`);
+      sameId?.sourceKey === key
+        ? sameId.translation
+        : translationByContent.get(`${sentence.order}:${key}`);
     return translation ? Object.freeze({ ...sentence, translation }) : sentence;
   };
 

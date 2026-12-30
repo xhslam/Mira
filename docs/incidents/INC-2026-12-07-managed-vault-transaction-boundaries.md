@@ -1,0 +1,9 @@
+# Managed Vault: persisted commit and recovery boundaries
+
+**Scope:** fault injection in the managed note repository used by the mobile app, not a report of a user's lost data. Baseline: `dd0533613737db68913a1b7170905f6969a27125`. No external-provider storage or real personal notes were used.
+
+On the baseline, killing a delete between file deletion and catalog write, or a rename between file move and catalog write, leaves a live catalog entry unreadable on reopen. A save that durably writes the new catalog but loses the acknowledgement can roll the physical file back to the old content. Merely saving a note can consume a different legal note named like the old pending or backup slot. Read/list starts could interleave with a later writer even though recovery on read itself mutates files. Seven original regression families failed.
+
+The managed repository now keeps its transaction slots outside the documents tree, reconciles staged bytes against the committed catalog rather than rolling back on any exception, and queues reads (including all list siblings) with writes. Delete moves the recoverable old version before committing metadata; rename keeps the old source through destination readback and metadata commit. Unsafe unindexed destinations are never silently overwritten. The schema and canonical document paths are unchanged. Older interrupted backups are still recognized, subject to hash/ownership checks. The recovery Markdown is not deleted on a failed save.
+
+See [bounded verification and limitations](../verification/managed-vault-invariants.md) and [executable tests](../../tests/unit/workspace/private-vault-integrity.property.test.ts). These tests do not establish power-loss durability of Expo Filesystem. Physical-process kill/restart, provider failures and storage exhaustion on actual Android/iOS devices remain acceptance gates.

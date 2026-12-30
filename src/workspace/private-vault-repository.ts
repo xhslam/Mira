@@ -153,65 +153,91 @@ export function createPrivateVaultRepository(
     return hash;
   }
 
-  async function readEntry(entry: CatalogEntry): Promise<WorkspaceDocumentSnapshot> {
-    const targetPath = documentStoragePath(entry.path);
-    const backupPath = `${targetPath}.backup-${entry.documentId}`;
-    let markdown = await options.storage.read(targetPath);
+  // Never use user document paths for transaction files. The legacy backup location is
+  // consulted only to recover an interrupted older save, and never if it is a cataloged note.
+  function slot(kind: "backup" | "pending", entry: CatalogEntry): string {
+    return `transactions/document.${kind}-${entry.documentId}`;
+  }
 
-    if (await options.storage.exists(backupPath)) {
-      if (markdown === null) {
-        await options.storage.move(backupPath, targetPath);
-        markdown = await options.storage.read(targetPath);
-      } else {
-        const targetHash = await hashMarkdown(markdown);
-        if (targetHash === entry.contentHash) {
-          await options.storage.remove(backupPath);
-        } else {
-          const backup = await options.storage.read(backupPath);
-          if (backup === null || (await hashMarkdown(backup)) !== entry.contentHash) {
-            throw new Error("Interrupted replace cannot be reconciled");
-          }
-          await options.storage.remove(targetPath);
-          await options.storage.move(backupPath, targetPath);
-          markdown = backup;
-        }
+  async function readEntry(
+    entry: CatalogEntry,
+    catalog: Catalog,
+  ): Promise<WorkspaceDocumentSnapshot> {
+    const target = documentStoragePath(entry.path);
+    const markdown = await options.storage.read(target);
+    const currentHash = markdown === null ? null : await hashMarkdown(markdown);
+    let backup = slot("backup", entry);
+    let hasBackup = await options.storage.exists(backup);
+    if (!hasBackup && currentHash !== entry.contentHash) {
+      const legacy = `${entry.path}.backup-${entry.documentId}`;
+      if (!catalog.entries.some((row) => row.path.toLowerCase() === legacy.toLowerCase())) {
+        backup = `${DOCUMENTS_PREFIX}/${legacy}`;
+        hasBackup = await options.storage.exists(backup);
       }
     }
+    if (hasBackup && currentHash !== entry.contentHash) {
+      const saved = await options.storage.read(backup);
+      if (saved === null || (await hashMarkdown(saved)) !== entry.contentHash) {
+        throw new Error("Interrupted replace cannot be reconciled");
+      }
+      await options.storage.move(backup, target);
+      const restored = await options.storage.read(target);
+      if (restored !== saved) throw new Error("Recovery readback failed");
+      return snapshot(entry, restored, entry.contentHash);
+    }
+    if (markdown === null || currentHash === null) throw new Error("Catalog document is missing");
+    // Stale-slot cleanup is not a condition for reading already verified primary bytes.
+    if (hasBackup) await options.storage.remove(backup).catch(() => undefined);
+    return snapshot(entry, markdown, currentHash);
+  }
 
-    if (markdown === null) throw new Error("Catalog document is missing");
-    return snapshot(entry, markdown, await hashMarkdown(markdown));
+  function updatedHash(catalog: Catalog, entry: CatalogEntry, contentHash: string): Catalog {
+    return freezeCatalog(
+      catalog.entries.map((row) => (row === entry ? { ...entry, contentHash } : row)),
+    );
   }
 
   const repository: WorkspaceRepository = {
     capabilities: Object.freeze({ atomicReplace: false, persistedExternalGrants: false }),
 
     async list() {
-      await operationTail;
-      try {
-        const catalog = await loadCatalog();
-        const documents = await Promise.all(
-          [...catalog.entries]
-            .sort((left, right) => left.path.localeCompare(right.path))
-            .map(readEntry),
-        );
-        return success(Object.freeze(documents));
-      } catch {
-        return repositoryFailure("IO_FAILURE", CATALOG_PATH);
-      }
+      return serialize(async () => {
+        try {
+          const catalog = await loadCatalog();
+          // A failed sibling must not release the queue while another sibling is still repairing.
+          const rows = await Promise.allSettled(
+            [...catalog.entries]
+              .sort((a, b) => a.path.localeCompare(b.path))
+              .map((entry) => readEntry(entry, catalog)),
+          );
+          return success(
+            Object.freeze(
+              rows.map((row) => {
+                if (row.status === "rejected") throw row.reason;
+                return row.value;
+              }),
+            ),
+          );
+        } catch {
+          return repositoryFailure("IO_FAILURE", CATALOG_PATH);
+        }
+      });
     },
 
     async read(path) {
       const validatedPath = validatePath(path);
       if (!validatedPath.ok) return validatedPath;
-      await operationTail;
-
-      try {
-        const catalog = await loadCatalog();
-        const entry = catalog.entries.find((item) => item.path === validatedPath.value);
-        return entry ? success(await readEntry(entry)) : repositoryFailure("NOT_FOUND", path);
-      } catch {
-        return repositoryFailure("IO_FAILURE", path);
-      }
+      return serialize(async () => {
+        try {
+          const catalog = await loadCatalog();
+          const entry = catalog.entries.find((item) => item.path === validatedPath.value);
+          return entry
+            ? success(await readEntry(entry, catalog))
+            : repositoryFailure("NOT_FOUND", path);
+        } catch {
+          return repositoryFailure("IO_FAILURE", path);
+        }
+      });
     },
 
     async create(request) {
@@ -221,7 +247,10 @@ export function createPrivateVaultRepository(
       return serialize(async () => {
         try {
           const catalog = await loadCatalog();
-          if (catalog.entries.some((entry) => entry.path === validatedPath.value)) {
+          if (
+            catalog.entries.some((entry) => entry.path === validatedPath.value) ||
+            (await options.storage.exists(documentStoragePath(validatedPath.value)))
+          ) {
             return repositoryFailure("ALREADY_EXISTS", request.path);
           }
 
@@ -239,7 +268,7 @@ export function createPrivateVaultRepository(
             path: validatedPath.value,
             contentHash,
           });
-          const pendingPath = `${documentStoragePath(entry.path)}.pending-${entry.documentId}`;
+          const pendingPath = slot("pending", entry);
           const recoveryPath = recoveryStoragePath(entry.documentId);
 
           await options.storage.write(recoveryPath, request.markdown);
@@ -250,8 +279,9 @@ export function createPrivateVaultRepository(
           }
 
           await options.storage.move(pendingPath, documentStoragePath(entry.path));
-          await saveCatalog(freezeCatalog([...catalog.entries, entry]));
-          const written = await readEntry(entry);
+          const nextCatalog = freezeCatalog([...catalog.entries, entry]);
+          await saveCatalog(nextCatalog);
+          const written = await readEntry(entry, nextCatalog);
           if (written.contentHash !== contentHash) {
             return repositoryFailure("HASH_FAILED", request.path);
           }
@@ -268,21 +298,20 @@ export function createPrivateVaultRepository(
       if (!validatedPath.ok) return validatedPath;
 
       return serialize(async () => {
-        let backupPath: string | null = null;
         try {
           const catalog = await loadCatalog();
           const entry = catalog.entries.find((item) => item.path === validatedPath.value);
           if (!entry) return repositoryFailure("NOT_FOUND", request.path);
 
-          const current = await readEntry(entry);
+          const current = await readEntry(entry, catalog);
           if (current.contentHash !== request.expectedBaseHash) {
             return repositoryFailure("EXTERNAL_MODIFICATION", request.path);
           }
 
           const contentHash = await hashMarkdown(request.markdown);
           const targetPath = documentStoragePath(entry.path);
-          const pendingPath = `${targetPath}.pending-${entry.documentId}`;
-          backupPath = `${targetPath}.backup-${entry.documentId}`;
+          const pendingPath = slot("pending", entry);
+          const backupPath = slot("backup", entry);
           const recoveryPath = recoveryStoragePath(entry.documentId);
 
           await options.storage.write(recoveryPath, request.markdown);
@@ -292,6 +321,11 @@ export function createPrivateVaultRepository(
             return repositoryFailure("HASH_FAILED", request.path);
           }
 
+          // Before moving externally edited bytes, register their independently verified hash
+          // so that a process killed before the next commit can restore those exact bytes.
+          if (entry.contentHash !== current.contentHash) {
+            await saveCatalog(updatedHash(catalog, entry, current.contentHash));
+          }
           await options.storage.move(targetPath, backupPath);
           await options.storage.move(pendingPath, targetPath);
           const verifiedMarkdown = await options.storage.read(targetPath);
@@ -300,24 +334,13 @@ export function createPrivateVaultRepository(
           }
 
           const updatedEntry: CatalogEntry = Object.freeze({ ...entry, contentHash });
-          const updatedCatalog = freezeCatalog(
-            catalog.entries.map((item) =>
-              item.documentId === entry.documentId ? updatedEntry : item,
-            ),
-          );
-          await saveCatalog(updatedCatalog);
+          await saveCatalog(updatedHash(catalog, entry, contentHash));
           await options.storage.remove(backupPath);
-          backupPath = null;
           await options.storage.remove(recoveryPath);
           return success(snapshot(updatedEntry, verifiedMarkdown, contentHash));
         } catch {
-          if (backupPath !== null && (await options.storage.exists(backupPath))) {
-            const targetPath = documentStoragePath(validatedPath.value);
-            if (await options.storage.exists(targetPath)) {
-              await options.storage.remove(targetPath);
-            }
-            await options.storage.move(backupPath, targetPath);
-          }
+          // The catalog write may have taken effect even if it rejected. Do not restore the
+          // old bytes blindly. The next read reconciles the slots with the durable catalog.
           return repositoryFailure("IO_FAILURE", request.path);
         }
       });
@@ -334,31 +357,43 @@ export function createPrivateVaultRepository(
           const catalog = await loadCatalog();
           const entry = catalog.entries.find((item) => item.path === from.value);
           if (!entry) return repositoryFailure("NOT_FOUND", request.from);
-          if (from.value === to.value) return success(await readEntry(entry));
-          if (catalog.entries.some((item) => item.path === to.value)) {
+          if (from.value === to.value) return success(await readEntry(entry, catalog));
+          if (
+            catalog.entries.some((item) => item.path === to.value) ||
+            (await options.storage.exists(documentStoragePath(to.value)))
+          ) {
             return repositoryFailure("ALREADY_EXISTS", request.to);
           }
 
           const sourcePath = documentStoragePath(from.value);
           const targetPath = documentStoragePath(to.value);
           const renamed: CatalogEntry = Object.freeze({ ...entry, path: to.value });
-          await options.storage.move(sourcePath, targetPath);
+          const original = await readEntry(entry, catalog);
+          if (original.contentHash !== entry.contentHash)
+            return repositoryFailure("EXTERNAL_MODIFICATION", request.from);
+          const next = freezeCatalog(catalog.entries.map((row) => (row === entry ? renamed : row)));
+          // A rename must not remove the only file named by the old durable catalog.
           try {
-            const verified = await readEntry(renamed);
-            if (verified.contentHash !== entry.contentHash) {
-              throw new Error("Renamed file did not match its saved content");
-            }
-            await saveCatalog(
-              freezeCatalog(catalog.entries.map((item) => (item === entry ? renamed : item))),
-            );
-            return success(verified);
+            await options.storage.write(targetPath, original.markdown);
+            const text = await options.storage.read(targetPath);
+            if (text === null || (await hashMarkdown(text)) !== entry.contentHash)
+              throw new Error("Rename readback failed");
+            await saveCatalog(next);
+            await options.storage.remove(sourcePath);
+            return success(snapshot(renamed, text, entry.contentHash));
           } catch {
             const currentCatalog = await loadCatalog();
             const current = currentCatalog.entries.find(
-              (item) => item.documentId === entry.documentId,
+              (row) => row.documentId === entry.documentId,
             );
-            if (current?.path === to.value) return success(await readEntry(current));
-            if (current?.path === from.value) await options.storage.move(targetPath, sourcePath);
+            if (current?.path === to.value) {
+              const verified = await readEntry(current, currentCatalog);
+              if (verified.contentHash !== entry.contentHash)
+                return repositoryFailure("IO_FAILURE", request.to);
+              await options.storage.remove(sourcePath);
+              return success(verified);
+            }
+            if (current?.path === from.value) await options.storage.remove(targetPath);
             return repositoryFailure("IO_FAILURE", request.from);
           }
         } catch {
@@ -377,10 +412,17 @@ export function createPrivateVaultRepository(
           const entry = catalog.entries.find((item) => item.path === validatedPath.value);
           if (!entry) return repositoryFailure("NOT_FOUND", path);
 
-          await options.storage.remove(documentStoragePath(entry.path));
+          const current = await readEntry(entry, catalog);
+          if (entry.contentHash !== current.contentHash) {
+            await saveCatalog(updatedHash(catalog, entry, current.contentHash));
+          }
+          // The old catalog can still restore the document from this private slot.
+          const backup = slot("backup", entry);
+          await options.storage.move(documentStoragePath(entry.path), backup);
           await saveCatalog(
             freezeCatalog(catalog.entries.filter((item) => item.documentId !== entry.documentId)),
           );
+          await options.storage.remove(backup);
           const removed: RemovedWorkspaceDocument = Object.freeze({
             documentId: entry.documentId,
             path: entry.path,
