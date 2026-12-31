@@ -8,13 +8,14 @@ import {
   createAppShellState,
   openManagedWorkspace,
   selectPrimaryTab,
+  returnToPreviousTab,
 } from "../../../src/app/app-shell-state";
 
 const source = (file: string) => readFileSync(resolve(__dirname, "../../..", file), "utf8");
 
-describe("four-page primary navigation", () => {
-  it("uses exactly Agent, learning, files, settings in priority order", () => {
-    expect(PRIMARY_TABS).toEqual(["agent", "learn", "files", "settings"]);
+describe("five-page primary navigation", () => {
+  it("uses exactly Agent, learning, reading, files, settings in priority order", () => {
+    expect(PRIMARY_TABS).toEqual(["agent", "learn", "reader", "files", "settings"]);
     const shell = source("src/app/app-shell-screen.tsx");
     const navigation = source("src/app/primary-navigation.tsx");
     expect(navigation).toMatch(/open\s*\? PRIMARY_TABS\.map/u);
@@ -38,7 +39,7 @@ describe("four-page primary navigation", () => {
     const shell = source("src/app/app-shell-screen.tsx");
     const navigation = source("src/app/primary-navigation.tsx");
     expect(home).toMatch(/<PrimaryNavigation\s+activeTab="agent"/u);
-    expect(shell.match(/<PrimaryNavigation\b/gu)).toHaveLength(4);
+    expect(shell.match(/<PrimaryNavigation\b/gu)).toHaveLength(5);
     expect(shell).toContain('activeTab="files"');
     expect(shell).toMatch(
       /<LearningScreen[\s\S]*?renderBottomNavigation=\{\(actions, requestExit\) => \(\s*<PrimaryNavigation\s+activeTab="learn"[\s\S]*?\{actions\}\s*<\/PrimaryNavigation>/u,
@@ -49,6 +50,33 @@ describe("four-page primary navigation", () => {
     expect(navigation).toMatch(
       /setOpen\(false\);\s*if \(id === activeTab\) return;[\s\S]*?onSelect\(id\);/u,
     );
+  });
+
+  it("opens the book shelf directly from the shared navigation, never from learning", () => {
+    const shell = source("src/app/app-shell-screen.tsx");
+    const library = source("src/learning/library-screen.tsx");
+    const shelf = source("src/learning/reader/book-shelf.tsx");
+    expect(shell).toMatch(
+      /state\.activeTab === "reader"[\s\S]*?<BookShelf[\s\S]*?onNavigate=\{navigatePrimary\}/u,
+    );
+    expect(library).not.toContain("BookShelf");
+    expect(library).not.toContain("电子书阅读");
+    expect(shelf).not.toContain("返回学习资料库");
+    expect(shelf).toMatch(
+      /<PrimaryNavigation\s+activeTab="reader"[\s\S]*?onSelect=\{\(tab\) => requestExit/u,
+    );
+    expect(shelf).toMatch(/\{selected \? \(\s*<Modal[\s\S]*?<BookReaderScreen/u);
+  });
+
+  it("all destinations can enter reading directly and Back returns without visiting Learning", () => {
+    const initial = openManagedWorkspace(createAppShellState());
+    for (const tab of PRIMARY_TABS) {
+      const before = selectPrimaryTab(initial, tab);
+      const reading = selectPrimaryTab(before, "reader");
+      expect(reading.activeTab).toBe("reader");
+      expect(selectPrimaryTab(reading, "reader")).toBe(reading);
+      expect(returnToPreviousTab(reading)).toEqual(tab === "reader" ? initial : before);
+    }
   });
 
   it("places the editor toolbar inside the navigation footer as independent scroll content", () => {

@@ -1,4 +1,4 @@
-export const PRIMARY_TABS = ["agent", "learn", "files", "settings"] as const;
+export const PRIMARY_TABS = ["agent", "learn", "reader", "files", "settings"] as const;
 
 export type PrimaryTab = (typeof PRIMARY_TABS)[number];
 export type AppStartupState =

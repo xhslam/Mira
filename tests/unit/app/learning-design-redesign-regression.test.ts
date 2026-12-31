@@ -74,7 +74,7 @@ describe("learning design implementation", () => {
   it("orders the primary navigation by the requested task priority", () => {
     const navigation = readSource("src/app/primary-navigation.tsx");
 
-    expect(PRIMARY_TABS).toEqual(["agent", "learn", "files", "settings"]);
+    expect(PRIMARY_TABS).toEqual(["agent", "learn", "reader", "files", "settings"]);
     expect(navigation).toContain("PRIMARY_TABS.map");
     expect(navigation).toContain("label={t(`nav.${id}`)}");
   });

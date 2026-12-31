@@ -5,6 +5,7 @@ const en = Object.freeze({
   "nav.files": "Files",
   "nav.agent": "Agent",
   "nav.learn": "Learn",
+  "nav.reader": "Read",
   "nav.settings": "Settings",
 
   "header.openWorkspace": "Open workspace",
@@ -220,6 +221,7 @@ const zhCN: Readonly<Record<TranslationKey, string>> = Object.freeze({
   "nav.files": "笔记",
   "nav.agent": "Agent",
   "nav.learn": "学习",
+  "nav.reader": "阅读",
   "nav.settings": "设置",
 
   "header.openWorkspace": "打开文件浏览器",
